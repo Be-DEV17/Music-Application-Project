@@ -1,0 +1,256 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../models/dream_models.dart';
+
+class DreamApiException implements Exception {
+  DreamApiException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => 'DreamApiException($statusCode): $message';
+}
+
+/// HTTP client connecting the Flutter app to the Dart Shelf backend server.
+class DreamApiClient {
+  DreamApiClient({
+    String? baseUrl,
+    http.Client? httpClient,
+  })  : baseUrl = baseUrl ??
+            const String.fromEnvironment(
+              'API_BASE_URL',
+              defaultValue: 'http://localhost:8080',
+            ),
+        _client = httpClient ?? http.Client();
+
+  final String baseUrl;
+  final http.Client _client;
+  String? accessToken;
+
+  Map<String, String> get _headers => {
+        'content-type': 'application/json; charset=utf-8',
+        if (accessToken != null) 'authorization': 'Bearer $accessToken',
+      };
+
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final parsed = Uri.parse('$baseUrl$path');
+    if (query == null || query.isEmpty) return parsed;
+    return parsed.replace(queryParameters: query);
+  }
+
+  Map<String, dynamic> _unwrap(http.Response res) {
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400 || decoded['success'] != true) {
+      final err = decoded['error'] as Map<String, dynamic>?;
+      throw DreamApiException(
+        err?['message'] as String? ?? 'HTTP ${res.statusCode}',
+        statusCode: res.statusCode,
+      );
+    }
+    return decoded['data'] as Map<String, dynamic>;
+  }
+
+  Future<DreamUser> login({
+    required String email,
+    required String password,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/auth/login'),
+      headers: _headers,
+      body: jsonEncode({'email': email, 'password': password}),
+    );
+    final data = _unwrap(res);
+    accessToken = data['accessToken'] as String?;
+    return DreamUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<DreamUser> getProfile() async {
+    final res = await _client.get(_uri('/api/v1/users/me'), headers: _headers);
+    return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<DreamUser> updateProfile({
+    String? displayName,
+    String? handle,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me'),
+      headers: _headers,
+      body: jsonEncode({
+        'displayName': ?displayName,
+        'handle': ?handle,
+      }),
+    );
+    return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<DreamUser> updateSettings({
+    String? audioQuality,
+    int? sleepTimerMinutes,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me/settings'),
+      headers: _headers,
+      body: jsonEncode({
+        'audioQuality': ?audioQuality,
+        'sleepTimerMinutes': ?sleepTimerMinutes,
+      }),
+    );
+    return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<DreamUser> upgradeToPlus() async {
+    final res = await _client.post(
+      _uri('/api/v1/subscriptions/checkout'),
+      headers: _headers,
+      body: jsonEncode({'planCode': 'dream_plus_monthly'}),
+    );
+    return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<DreamDiscoverData> getDiscover({String mood = 'for_you'}) async {
+    final res = await _client.get(
+      _uri('/api/v1/discover', {'mood': mood}),
+      headers: _headers,
+    );
+    return DreamDiscoverData.fromJson(_unwrap(res));
+  }
+
+  Future<List<DreamGenre>> getGenres() async {
+    final res = await _client.get(_uri('/api/v1/genres'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamGenre.fromJson)
+        .toList();
+  }
+
+  Future<List<DreamSearchHistory>> getRecentSearch() async {
+    final res = await _client.get(_uri('/api/v1/search/recent'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamSearchHistory.fromJson)
+        .toList();
+  }
+
+  Future<void> deleteRecentSearchItem(String historyId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/search/recent/$historyId'),
+      headers: _headers,
+    );
+    _unwrap(res);
+  }
+
+  Future<void> clearRecentSearch() async {
+    final res = await _client.delete(
+      _uri('/api/v1/search/recent'),
+      headers: _headers,
+    );
+    _unwrap(res);
+  }
+
+  Future<({List<DreamTrack> tracks, List<DreamPlaylist> playlists})> search(
+    String query,
+  ) async {
+    final res = await _client.get(
+      _uri('/api/v1/search', {'q': query}),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    final tracks = (data['tracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final playlists = (data['playlists'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamPlaylist.fromJson)
+        .toList();
+    return (tracks: tracks, playlists: playlists);
+  }
+
+  Future<DreamTrack?> recognizeMelody({String? hint}) async {
+    final res = await _client.post(
+      _uri('/api/v1/recognize'),
+      headers: _headers,
+      body: jsonEncode({'hint': ?hint}),
+    );
+    final data = _unwrap(res);
+    final trackMap = data['track'] as Map<String, dynamic>?;
+    return trackMap == null ? null : DreamTrack.fromJson(trackMap);
+  }
+
+  Future<({String streamUrl, String grantedQuality})> getTrackStream(
+    String trackId, {
+    String quality = 'auto',
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/tracks/$trackId/stream', {'quality': quality}),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (
+      streamUrl: data['streamUrl'] as String? ?? '',
+      grantedQuality: data['grantedQuality'] as String? ?? 'high',
+    );
+  }
+
+  Future<List<DreamLyricLine>> getTrackLyrics(String trackId) async {
+    final res = await _client.get(
+      _uri('/api/v1/tracks/$trackId/lyrics'),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['lines'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamLyricLine.fromJson)
+        .toList();
+  }
+
+  Future<DreamLibraryData> getLibrary({
+    String type = 'all',
+    String sort = 'recent',
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/library', {'type': type, 'sort': sort}),
+      headers: _headers,
+    );
+    return DreamLibraryData.fromJson(_unwrap(res));
+  }
+
+  Future<void> setTrackLiked(String trackId, bool liked) async {
+    final uri = _uri('/api/v1/library/likes/$trackId');
+    final res = liked
+        ? await _client.put(uri, headers: _headers)
+        : await _client.delete(uri, headers: _headers);
+    _unwrap(res);
+  }
+
+  Future<void> setTrackDownloaded(String trackId, bool downloaded) async {
+    final uri = downloaded
+        ? _uri('/api/v1/library/downloads/$trackId/authorize')
+        : _uri('/api/v1/library/downloads/$trackId');
+    final res = downloaded
+        ? await _client.post(uri, headers: _headers)
+        : await _client.delete(uri, headers: _headers);
+    _unwrap(res);
+  }
+
+  Future<DreamPlaylist> createPlaylist(String title) async {
+    final res = await _client.post(
+      _uri('/api/v1/playlists'),
+      headers: _headers,
+      body: jsonEncode({'title': title}),
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<DreamPlaylist> getPlaylist(String playlistId) async {
+    final res = await _client.get(
+      _uri('/api/v1/playlists/$playlistId'),
+      headers: _headers,
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+}

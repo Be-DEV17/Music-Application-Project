@@ -1,0 +1,149 @@
+-- Dream Music App - PostgreSQL Schema (001_init.sql)
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  handle TEXT UNIQUE NOT NULL,
+  display_name TEXT NOT NULL,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
+  plan_tier TEXT NOT NULL DEFAULT 'free' CHECK (plan_tier IN ('free', 'plus')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS artists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT UNIQUE NOT NULL,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  verified BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS albums (
+  id TEXT PRIMARY KEY,
+  artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  cover_url TEXT NOT NULL DEFAULT '',
+  release_date DATE,
+  album_type TEXT NOT NULL DEFAULT 'album' CHECK (album_type IN ('album', 'single', 'ep'))
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+  id TEXT PRIMARY KEY,
+  album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  duration_ms INT NOT NULL,
+  audio_path TEXT NOT NULL,
+  cover_url TEXT NOT NULL DEFAULT '',
+  lyrics_synced JSONB NOT NULL DEFAULT '[]'::jsonb,
+  play_count BIGINT NOT NULL DEFAULT 0,
+  is_explicit BOOLEAN NOT NULL DEFAULT FALSE,
+  mood_tags TEXT[] NOT NULL DEFAULT ARRAY['for_you'],
+  genre_slug TEXT NOT NULL DEFAULT 'indie-viet'
+);
+
+CREATE TABLE IF NOT EXISTS track_artists (
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+  PRIMARY KEY (track_id, artist_id)
+);
+
+CREATE TABLE IF NOT EXISTS moods_genres (
+  id TEXT PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL CHECK (kind IN ('mood', 'genre')),
+  accent_color TEXT NOT NULL DEFAULT '#DDF2A9',
+  index_label TEXT NOT NULL DEFAULT '01',
+  sort_order INT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS playlists (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  curator_name TEXT NOT NULL DEFAULT 'Của bạn',
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  cover_url TEXT NOT NULL DEFAULT '',
+  badge_label TEXT NOT NULL DEFAULT '',
+  genre_label TEXT NOT NULL DEFAULT '',
+  display_track_count INT NOT NULL DEFAULT 0,
+  is_editorial BOOLEAN NOT NULL DEFAULT FALSE,
+  is_public BOOLEAN NOT NULL DEFAULT TRUE,
+  mood_slug TEXT NOT NULL DEFAULT 'for_you',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+  playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INT NOT NULL DEFAULT 0,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_liked_tracks (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  liked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_downloads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  quality TEXT NOT NULL DEFAULT 'high',
+  size_bytes BIGINT NOT NULL DEFAULT 4200000,
+  downloaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_follows (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+  followed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, artist_id)
+);
+
+CREATE TABLE IF NOT EXISTS listening_history (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  played_ms INT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'discover',
+  played_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS search_history (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL,
+  cover_url TEXT NOT NULL DEFAULT '',
+  searched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  audio_quality TEXT NOT NULL DEFAULT 'auto' CHECK (audio_quality IN ('auto', 'standard', 'high', 'lossless')),
+  sleep_timer_minutes INT NOT NULL DEFAULT 0,
+  wifi_only_download BOOLEAN NOT NULL DEFAULT TRUE,
+  normalize_volume BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan_code TEXT NOT NULL DEFAULT 'free',
+  status TEXT NOT NULL DEFAULT 'inactive',
+  current_period_end TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre_slug);
+CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id);
+CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, searched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_listening_history_user ON listening_history(user_id, played_at DESC);

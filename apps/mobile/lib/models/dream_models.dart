@@ -1,0 +1,329 @@
+class DreamUser {
+  const DreamUser({
+    required this.id,
+    required this.email,
+    required this.handle,
+    required this.displayName,
+    required this.avatarUrl,
+    required this.playlistCount,
+    required this.likedTrackCount,
+    required this.followingCount,
+    required this.planTier,
+    required this.audioQuality,
+    required this.sleepTimerMinutes,
+  });
+
+  final String id;
+  final String email;
+  final String handle;
+  final String displayName;
+  final String avatarUrl;
+  final int playlistCount;
+  final int likedTrackCount;
+  final int followingCount;
+  final String planTier;
+  final String audioQuality;
+  final int sleepTimerMinutes;
+
+  bool get isPlus => planTier == 'plus';
+
+  factory DreamUser.fromJson(Map<String, dynamic> json) {
+    final stats = json['stats'] as Map<String, dynamic>? ?? const {};
+    final sub = json['subscription'] as Map<String, dynamic>? ?? const {};
+    final settings = json['settings'] as Map<String, dynamic>? ?? const {};
+    return DreamUser(
+      id: json['id'] as String? ?? 'usr_minhanh',
+      email: json['email'] as String? ?? 'minhanh@dreammusic.app',
+      handle: json['handle'] as String? ?? 'minhanh.mo',
+      displayName: json['displayName'] as String? ?? 'Minh Anh',
+      avatarUrl: json['avatarUrl'] as String? ?? '',
+      playlistCount: (stats['playlistCount'] as num? ?? 5).toInt(),
+      likedTrackCount: (stats['likedTrackCount'] as num? ?? 128).toInt(),
+      followingCount: (stats['followingCount'] as num? ?? 12).toInt(),
+      planTier: sub['tier'] as String? ?? 'free',
+      audioQuality: settings['audioQuality'] as String? ?? 'auto',
+      sleepTimerMinutes: (settings['sleepTimerMinutes'] as num? ?? 0).toInt(),
+    );
+  }
+}
+
+class DreamMood {
+  const DreamMood({
+    required this.id,
+    required this.label,
+    required this.active,
+  });
+
+  final String id;
+  final String label;
+  final bool active;
+
+  factory DreamMood.fromJson(Map<String, dynamic> json) {
+    return DreamMood(
+      id: json['id'] as String? ?? 'for_you',
+      label: json['label'] as String? ?? 'Dành cho bạn',
+      active: json['active'] as bool? ?? false,
+    );
+  }
+}
+
+class DreamGenre {
+  const DreamGenre({
+    required this.slug,
+    required this.name,
+    required this.subtitle,
+    required this.accentColor,
+    required this.indexLabel,
+  });
+
+  final String slug;
+  final String name;
+  final String subtitle;
+  final String accentColor;
+  final String indexLabel;
+
+  factory DreamGenre.fromJson(Map<String, dynamic> json) {
+    return DreamGenre(
+      slug: json['slug'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      subtitle: json['subtitle'] as String? ?? '',
+      accentColor: json['accentColor'] as String? ?? '#DDF2A9',
+      indexLabel: json['indexLabel'] as String? ?? '01',
+    );
+  }
+}
+
+class DreamLyricLine {
+  const DreamLyricLine({required this.timeMs, required this.line});
+
+  final int timeMs;
+  final String line;
+
+  factory DreamLyricLine.fromJson(Map<String, dynamic> json) {
+    return DreamLyricLine(
+      timeMs: (json['timeMs'] as num? ?? 0).toInt(),
+      line: json['line'] as String? ?? '',
+    );
+  }
+}
+
+class DreamTrack {
+  const DreamTrack({
+    required this.id,
+    required this.title,
+    required this.artistName,
+    required this.albumTitle,
+    required this.durationMs,
+    required this.coverUrl,
+    required this.genreSlug,
+    required this.isLiked,
+    required this.isDownloaded,
+  });
+
+  final String id;
+  final String title;
+  final String artistName;
+  final String albumTitle;
+  final int durationMs;
+  final String coverUrl;
+  final String genreSlug;
+  final bool isLiked;
+  final bool isDownloaded;
+
+  DreamTrack copyWith({bool? isLiked, bool? isDownloaded}) {
+    return DreamTrack(
+      id: id,
+      title: title,
+      artistName: artistName,
+      albumTitle: albumTitle,
+      durationMs: durationMs,
+      coverUrl: coverUrl,
+      genreSlug: genreSlug,
+      isLiked: isLiked ?? this.isLiked,
+      isDownloaded: isDownloaded ?? this.isDownloaded,
+    );
+  }
+
+  factory DreamTrack.fromJson(Map<String, dynamic> json) {
+    return DreamTrack(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      artistName: json['artistName'] as String? ?? 'Nghệ sĩ',
+      albumTitle: json['albumTitle'] as String? ?? '',
+      durationMs: (json['durationMs'] as num? ?? 180000).toInt(),
+      coverUrl: json['coverUrl'] as String? ?? '',
+      genreSlug: json['genreSlug'] as String? ?? 'indie-viet',
+      isLiked: json['isLiked'] as bool? ?? false,
+      isDownloaded: json['isDownloaded'] as bool? ?? false,
+    );
+  }
+}
+
+class DreamPlaylist {
+  const DreamPlaylist({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.curator,
+    required this.badge,
+    required this.genreLabel,
+    required this.trackCount,
+    required this.coverUrl,
+    required this.isDownloaded,
+    this.tracks = const [],
+  });
+
+  final String id;
+  final String title;
+  final String description;
+  final String curator;
+  final String badge;
+  final String genreLabel;
+  final int trackCount;
+  final String coverUrl;
+  final bool isDownloaded;
+  final List<DreamTrack> tracks;
+
+  factory DreamPlaylist.fromJson(Map<String, dynamic> json) {
+    final rawTracks = json['tracks'] as List<dynamic>? ?? const [];
+    return DreamPlaylist(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      curator: json['curator'] as String? ?? 'mơ.',
+      badge: json['badge'] as String? ?? '',
+      genreLabel: json['genreLabel'] as String? ?? '',
+      trackCount: (json['trackCount'] as num? ?? 0).toInt(),
+      coverUrl: json['coverUrl'] as String? ?? '',
+      isDownloaded: json['isDownloaded'] as bool? ?? false,
+      tracks: rawTracks
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DreamHeroMix {
+  const DreamHeroMix({
+    required this.id,
+    required this.tag,
+    required this.title,
+    required this.subtitle,
+    required this.coverUrl,
+  });
+
+  final String id;
+  final String tag;
+  final String title;
+  final String subtitle;
+  final String coverUrl;
+
+  factory DreamHeroMix.fromJson(Map<String, dynamic> json) {
+    return DreamHeroMix(
+      id: json['id'] as String? ?? 'pl_daily_mood_01',
+      tag: json['tag'] as String? ?? 'BẢN PHỐI MỖI NGÀY',
+      title: json['title'] as String? ?? 'Bật mood.\nChạm cảm xúc.',
+      subtitle: json['subtitle'] as String? ?? 'Một chút indie, một trời tự do.',
+      coverUrl: json['coverUrl'] as String? ?? '',
+    );
+  }
+}
+
+class DreamDiscoverData {
+  const DreamDiscoverData({
+    required this.moods,
+    required this.heroMix,
+    required this.tasteMatches,
+    required this.featuredTracks,
+  });
+
+  final List<DreamMood> moods;
+  final DreamHeroMix heroMix;
+  final List<DreamPlaylist> tasteMatches;
+  final List<DreamTrack> featuredTracks;
+
+  factory DreamDiscoverData.fromJson(Map<String, dynamic> json) {
+    return DreamDiscoverData(
+      moods: (json['moods'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamMood.fromJson)
+          .toList(),
+      heroMix: DreamHeroMix.fromJson(
+        json['heroMix'] as Map<String, dynamic>? ?? const {},
+      ),
+      tasteMatches: (json['tasteMatches'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamPlaylist.fromJson)
+          .toList(),
+      featuredTracks: (json['featuredTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DreamSearchHistory {
+  const DreamSearchHistory({
+    required this.id,
+    required this.targetType,
+    required this.targetId,
+    required this.title,
+    required this.subtitle,
+    required this.coverUrl,
+  });
+
+  final String id;
+  final String targetType;
+  final String targetId;
+  final String title;
+  final String subtitle;
+  final String coverUrl;
+
+  factory DreamSearchHistory.fromJson(Map<String, dynamic> json) {
+    return DreamSearchHistory(
+      id: json['id'] as String? ?? '',
+      targetType: json['targetType'] as String? ?? 'playlist',
+      targetId: json['targetId'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      subtitle: json['subtitle'] as String? ?? '',
+      coverUrl: json['coverUrl'] as String? ?? '',
+    );
+  }
+}
+
+class DreamLibraryData {
+  const DreamLibraryData({
+    required this.likedCount,
+    required this.downloadedCount,
+    required this.playlists,
+    required this.likedTracks,
+    required this.downloadedTracks,
+  });
+
+  final int likedCount;
+  final int downloadedCount;
+  final List<DreamPlaylist> playlists;
+  final List<DreamTrack> likedTracks;
+  final List<DreamTrack> downloadedTracks;
+
+  factory DreamLibraryData.fromJson(Map<String, dynamic> json) {
+    return DreamLibraryData(
+      likedCount: (json['likedCount'] as num? ?? 0).toInt(),
+      downloadedCount: (json['downloadedCount'] as num? ?? 0).toInt(),
+      playlists: (json['playlists'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamPlaylist.fromJson)
+          .toList(),
+      likedTracks: (json['likedTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      downloadedTracks: (json['downloadedTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+}

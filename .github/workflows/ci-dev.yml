@@ -1,0 +1,68 @@
+name: Dream Music CI (DEV)
+
+on:
+  push:
+    branches: [ DEV, main ]
+  pull_request:
+    branches: [ DEV, main ]
+
+jobs:
+  server-tests:
+    name: Dart HTTP Server Analyze & Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: dream_music
+          POSTGRES_USER: dream
+          POSTGRES_PASSWORD: dream_secret_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.0
+      - name: Install server dependencies
+        working-directory: apps/server
+        run: dart pub get
+      - name: Analyze server code
+        working-directory: apps/server
+        run: dart analyze --fatal-infos
+      - name: Run server tests
+        working-directory: apps/server
+        run: dart test
+
+  flutter-tests:
+    name: Flutter App Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+      - name: Install Flutter dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+      - name: Analyze Flutter code
+        working-directory: apps/mobile
+        run: flutter analyze
+      - name: Run Flutter widget & unit tests
+        working-directory: apps/mobile
+        run: flutter test
+
+  docker-verify:
+    name: Verify Docker Compose Build
+    needs: [server-tests, flutter-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose config
+        run: docker compose config
