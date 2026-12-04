@@ -1,15 +1,15 @@
 # Dream Dart HTTP Server Dockerfile
-FROM dart:3.14.0 AS build
+FROM dart:stable AS build
 
 WORKDIR /app
 COPY apps/server/pubspec.* ./
 RUN dart pub get
 
 COPY apps/server/ ./
-RUN dart compile exe bin/server.dart -o /app/bin/dream_server
+RUN dart pub get && mkdir -p /app/bin && dart compile exe bin/server.dart -o /app/bin/dream_server
 
-FROM alpine:3.20
-RUN apk add --no-cache ca-certificates wget libstdc++
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/bin/dream_server /app/dream_server
 
