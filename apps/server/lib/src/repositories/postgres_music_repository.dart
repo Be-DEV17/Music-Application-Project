@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:postgres/postgres.dart';
+import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import 'music_repository.dart';
 
@@ -65,6 +66,20 @@ class PostgresMusicRepository implements MusicRepository {
              'Bật mood. Chạm cảm xúc. — Tuyển tập Indie Việt dành riêng cho bạn.', TRUE
       FROM users WHERE id = 'usr_minhanh'
       ON CONFLICT (id) DO NOTHING
+    ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS payment_orders (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        plan_code TEXT NOT NULL,
+        amount_vnd INT NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT 'vietqr',
+        qr_payload TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'expired', 'cancelled')),
+        expires_at TIMESTAMPTZ NOT NULL,
+        paid_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
     ''');
   }
 
@@ -292,6 +307,130 @@ class PostgresMusicRepository implements MusicRepository {
       parameters: {'id': userId},
     );
     return getUserProfile(userId);
+  }
+
+  @override
+  Future<PaymentOrder?> createQrPaymentOrder({
+    required String userId,
+    required String planCode,
+    String paymentMethod = 'vietqr',
+  }) async {
+    final plan = DreamSubscriptionCatalog.findPurchasablePlan(planCode);
+    if (plan == null) return null;
+
+    final orderId = 'ord_${DateTime.now().microsecondsSinceEpoch}';
+    final qrPayload = DreamSubscriptionCatalog.buildVietQrPayload(
+      orderId: orderId,
+      amountVnd: plan.priceVnd,
+    );
+
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO payment_orders (id, user_id, plan_code, amount_vnd, payment_method, qr_payload, status, expires_at)
+        VALUES (@id, @userId, @planCode, @amount, @method, @qrPayload, 'pending', NOW() + interval '15 minutes')
+      '''),
+      parameters: {
+        'id': orderId,
+        'userId': userId,
+        'planCode': plan.code,
+        'amount': plan.priceVnd,
+        'method': paymentMethod,
+        'qrPayload': qrPayload,
+      },
+    );
+    return getPaymentOrder(userId, orderId);
+  }
+
+  @override
+  Future<PaymentOrder?> getPaymentOrder(String userId, String orderId) async {
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'expired'
+        WHERE id = @id AND user_id = @userId AND status = 'pending' AND expires_at < NOW()
+      '''),
+      parameters: {'id': orderId, 'userId': userId},
+    );
+    final rows = await _pool.execute(
+      Sql.named('''
+        SELECT id, user_id, plan_code, amount_vnd, payment_method, qr_payload, status, expires_at, paid_at
+        FROM payment_orders
+        WHERE id = @id AND user_id = @userId
+        LIMIT 1
+      '''),
+      parameters: {'id': orderId, 'userId': userId},
+    );
+    if (rows.isEmpty) return null;
+    final m = rows.first.toColumnMap();
+    final id = m['id'] as String;
+    final planCode = m['plan_code'] as String;
+    return PaymentOrder(
+      id: id,
+      userId: m['user_id'] as String,
+      planCode: planCode,
+      planName: DreamSubscriptionCatalog.planNameFor(planCode),
+      amountVnd: (m['amount_vnd'] as num).toInt(),
+      paymentMethod: m['payment_method'] as String,
+      qrPayload: m['qr_payload'] as String,
+      bankName: DreamSubscriptionCatalog.bankName,
+      accountNumber: DreamSubscriptionCatalog.accountNumber,
+      accountName: DreamSubscriptionCatalog.accountName,
+      transferContent: DreamSubscriptionCatalog.buildTransferContent(id),
+      status: m['status'] as String,
+      expiresAt: (m['expires_at'] as DateTime).toUtc().toIso8601String(),
+      paidAt: (m['paid_at'] as DateTime?)?.toUtc().toIso8601String(),
+    );
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> confirmPaymentOrder(String userId, String orderId) async {
+    final order = await getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status == 'cancelled' || order.status == 'expired') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    if (order.status != 'paid') {
+      await _pool.execute(
+        Sql.named('''
+          UPDATE payment_orders
+          SET status = 'paid', paid_at = NOW()
+          WHERE id = @id AND user_id = @userId
+        '''),
+        parameters: {'id': orderId, 'userId': userId},
+      );
+    }
+    final user = await upgradeToPlus(userId, planCode: order.planCode);
+    final updatedOrder = await getPaymentOrder(userId, orderId);
+    return PaymentOrderMutationResult(
+      status: MutationStatus.ok,
+      order: updatedOrder,
+      user: user,
+    );
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> cancelPaymentOrder(String userId, String orderId) async {
+    final order = await getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status != 'pending') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'cancelled'
+        WHERE id = @id AND user_id = @userId
+      '''),
+      parameters: {'id': orderId, 'userId': userId},
+    );
+    return PaymentOrderMutationResult(
+      status: MutationStatus.ok,
+      order: await getPaymentOrder(userId, orderId),
+    );
   }
 
   @override

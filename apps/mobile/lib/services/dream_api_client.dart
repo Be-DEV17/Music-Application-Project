@@ -253,4 +253,63 @@ class DreamApiClient {
     );
     return DreamPlaylist.fromJson(_unwrap(res));
   }
+
+  Future<List<DreamSubscriptionPlan>> getSubscriptionPlans() async {
+    final res = await _client.get(
+      _uri('/api/v1/subscriptions/plans'),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamSubscriptionPlan.fromJson)
+        .toList();
+  }
+
+  Future<DreamPaymentOrder> createQrOrder({
+    required String planCode,
+    String paymentMethod = 'vietqr',
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/subscriptions/qr-orders'),
+      headers: _headers,
+      body: jsonEncode({
+        'planCode': planCode,
+        'paymentMethod': paymentMethod,
+      }),
+    );
+    return DreamPaymentOrder.fromJson(_unwrap(res));
+  }
+
+  Future<DreamPaymentOrder> getQrOrder(String orderId) async {
+    final res = await _client.get(
+      _uri('/api/v1/subscriptions/qr-orders/$orderId'),
+      headers: _headers,
+    );
+    return DreamPaymentOrder.fromJson(_unwrap(res));
+  }
+
+  Future<({DreamPaymentOrder order, DreamUser user})> confirmQrOrder(
+    String orderId,
+  ) async {
+    final res = await _client.post(
+      _uri('/api/v1/subscriptions/qr-orders/$orderId/confirm'),
+      headers: _headers,
+      body: jsonEncode({}),
+    );
+    final data = _unwrap(res);
+    return (
+      order: DreamPaymentOrder.fromJson(data['order'] as Map<String, dynamic>),
+      user: DreamUser.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<DreamPaymentOrder> cancelQrOrder(String orderId) async {
+    final res = await _client.post(
+      _uri('/api/v1/subscriptions/qr-orders/$orderId/cancel'),
+      headers: _headers,
+      body: jsonEncode({}),
+    );
+    return DreamPaymentOrder.fromJson(_unwrap(res));
+  }
 }

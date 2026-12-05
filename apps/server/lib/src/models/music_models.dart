@@ -458,3 +458,102 @@ class LibraryOverview {
         'albums': albums.map((a) => a.toJson()).toList(),
       };
 }
+
+class SubscriptionPlanItem {
+  const SubscriptionPlanItem({
+    required this.code,
+    required this.name,
+    required this.priceVnd,
+    required this.interval,
+    required this.badge,
+    required this.features,
+  });
+
+  final String code;
+  final String name;
+  final int priceVnd;
+  final String interval;
+  final String badge;
+  final List<String> features;
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'name': name,
+        'priceVnd': priceVnd,
+        'interval': interval,
+        'badge': badge,
+        'features': features,
+      };
+}
+
+class PaymentOrder {
+  const PaymentOrder({
+    required this.id,
+    required this.userId,
+    required this.planCode,
+    required this.planName,
+    required this.amountVnd,
+    required this.paymentMethod,
+    required this.qrPayload,
+    required this.bankName,
+    required this.accountNumber,
+    required this.accountName,
+    required this.transferContent,
+    required this.status,
+    required this.expiresAt,
+    this.paidAt,
+  });
+
+  final String id;
+  final String userId;
+  final String planCode;
+  final String planName;
+  final int amountVnd;
+  final String paymentMethod;
+  final String qrPayload;
+  final String bankName;
+  final String accountNumber;
+  final String accountName;
+  final String transferContent;
+  final String status;
+  final String expiresAt;
+  final String? paidAt;
+
+  PaymentOrder copyWith({
+    String? status,
+    String? paidAt,
+  }) =>
+      PaymentOrder(
+        id: id,
+        userId: userId,
+        planCode: planCode,
+        planName: planName,
+        amountVnd: amountVnd,
+        paymentMethod: paymentMethod,
+        qrPayload: qrPayload,
+        bankName: bankName,
+        accountNumber: accountNumber,
+        accountName: accountName,
+        transferContent: transferContent,
+        status: status ?? this.status,
+        expiresAt: expiresAt,
+        paidAt: paidAt ?? this.paidAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'planCode': planCode,
+        'planName': planName,
+        'amountVnd': amountVnd,
+        'paymentMethod': paymentMethod,
+        'qrPayload': qrPayload,
+        'bankName': bankName,
+        'accountNumber': accountNumber,
+        'accountName': accountName,
+        'transferContent': transferContent,
+        'status': status,
+        'expiresAt': expiresAt,
+        'paidAt': paidAt,
+      };
+}

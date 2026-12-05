@@ -327,3 +327,87 @@ class DreamLibraryData {
     );
   }
 }
+
+class DreamSubscriptionPlan {
+  const DreamSubscriptionPlan({
+    required this.code,
+    required this.name,
+    required this.priceVnd,
+    required this.interval,
+    required this.badge,
+    required this.features,
+  });
+
+  final String code;
+  final String name;
+  final int priceVnd;
+  final String interval;
+  final String badge;
+  final List<String> features;
+
+  factory DreamSubscriptionPlan.fromJson(Map<String, dynamic> json) {
+    return DreamSubscriptionPlan(
+      code: json['code'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      priceVnd: (json['priceVnd'] as num? ?? 0).toInt(),
+      interval: json['interval'] as String? ?? 'month',
+      badge: json['badge'] as String? ?? '',
+      features: (json['features'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(),
+    );
+  }
+}
+
+class DreamPaymentOrder {
+  const DreamPaymentOrder({
+    required this.id,
+    required this.planCode,
+    required this.planName,
+    required this.amountVnd,
+    required this.paymentMethod,
+    required this.qrPayload,
+    required this.bankName,
+    required this.accountNumber,
+    required this.accountName,
+    required this.transferContent,
+    required this.status,
+    required this.expiresAt,
+    this.paidAt,
+  });
+
+  final String id;
+  final String planCode;
+  final String planName;
+  final int amountVnd;
+  final String paymentMethod;
+  final String qrPayload;
+  final String bankName;
+  final String accountNumber;
+  final String accountName;
+  final String transferContent;
+  final String status;
+  final String expiresAt;
+  final String? paidAt;
+
+  bool get isPending => status == 'pending';
+  bool get isPaid => status == 'paid';
+
+  factory DreamPaymentOrder.fromJson(Map<String, dynamic> json) {
+    return DreamPaymentOrder(
+      id: json['id'] as String? ?? '',
+      planCode: json['planCode'] as String? ?? '',
+      planName: json['planName'] as String? ?? 'Dream.plus',
+      amountVnd: (json['amountVnd'] as num? ?? 0).toInt(),
+      paymentMethod: json['paymentMethod'] as String? ?? 'vietqr',
+      qrPayload: json['qrPayload'] as String? ?? '',
+      bankName: json['bankName'] as String? ?? 'MB Bank',
+      accountNumber: json['accountNumber'] as String? ?? '088820269999',
+      accountName: json['accountName'] as String? ?? 'DREAM MUSIC JSC',
+      transferContent: json['transferContent'] as String? ?? '',
+      status: json['status'] as String? ?? 'pending',
+      expiresAt: json['expiresAt'] as String? ?? '',
+      paidAt: json['paidAt'] as String?,
+    );
+  }
+}

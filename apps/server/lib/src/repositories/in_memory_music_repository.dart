@@ -1,4 +1,5 @@
 import '../auth/jwt_service.dart';
+import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import 'music_repository.dart';
 
@@ -19,6 +20,7 @@ class InMemoryMusicRepository implements MusicRepository {
   final Map<String, List<NotificationItem>> _notifications = {};
   final Map<String, List<ListeningHistoryEntry>> _listeningHistory = {};
   final Map<String, PlayerStateSnapshot> _playerStates = {};
+  final Map<String, PaymentOrder> _paymentOrders = {};
   int _idSeq = 100;
 
   void _seed() {
@@ -576,6 +578,92 @@ class InMemoryMusicRepository implements MusicRepository {
     if (u == null) return null;
     u.planTier = 'free';
     return _buildUserProfile(u);
+  }
+
+  @override
+  Future<PaymentOrder?> createQrPaymentOrder({
+    required String userId,
+    required String planCode,
+    String paymentMethod = 'vietqr',
+  }) async {
+    if (!_users.containsKey(userId)) return null;
+    final plan = DreamSubscriptionCatalog.findPurchasablePlan(planCode);
+    if (plan == null) return null;
+
+    final orderId = 'ord_${++_idSeq}';
+    final expiresAt = DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String();
+    final order = PaymentOrder(
+      id: orderId,
+      userId: userId,
+      planCode: plan.code,
+      planName: plan.name,
+      amountVnd: plan.priceVnd,
+      paymentMethod: paymentMethod,
+      qrPayload: DreamSubscriptionCatalog.buildVietQrPayload(
+        orderId: orderId,
+        amountVnd: plan.priceVnd,
+      ),
+      bankName: DreamSubscriptionCatalog.bankName,
+      accountNumber: DreamSubscriptionCatalog.accountNumber,
+      accountName: DreamSubscriptionCatalog.accountName,
+      transferContent: DreamSubscriptionCatalog.buildTransferContent(orderId),
+      status: 'pending',
+      expiresAt: expiresAt,
+    );
+    _paymentOrders[orderId] = order;
+    return order;
+  }
+
+  @override
+  Future<PaymentOrder?> getPaymentOrder(String userId, String orderId) async {
+    final order = _paymentOrders[orderId];
+    if (order == null || order.userId != userId) return null;
+    if (order.status == 'pending') {
+      final expiry = DateTime.tryParse(order.expiresAt);
+      if (expiry != null && DateTime.now().toUtc().isAfter(expiry)) {
+        final expired = order.copyWith(status: 'expired');
+        _paymentOrders[orderId] = expired;
+        return expired;
+      }
+    }
+    return order;
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> confirmPaymentOrder(String userId, String orderId) async {
+    final order = await getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status == 'cancelled' || order.status == 'expired') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    if (order.status == 'paid') {
+      final user = await getUserProfile(userId);
+      return PaymentOrderMutationResult(status: MutationStatus.ok, order: order, user: user);
+    }
+
+    final paid = order.copyWith(
+      status: 'paid',
+      paidAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    _paymentOrders[orderId] = paid;
+    final user = await upgradeToPlus(userId, planCode: order.planCode);
+    return PaymentOrderMutationResult(status: MutationStatus.ok, order: paid, user: user);
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> cancelPaymentOrder(String userId, String orderId) async {
+    final order = await getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status != 'pending') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    final cancelled = order.copyWith(status: 'cancelled');
+    _paymentOrders[orderId] = cancelled;
+    return PaymentOrderMutationResult(status: MutationStatus.ok, order: cancelled);
   }
 
   @override

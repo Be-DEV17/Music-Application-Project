@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import 'plus_payment_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.controller});
@@ -253,12 +254,16 @@ class ProfileScreen extends StatelessWidget {
                   const SizedBox(height: 14),
                   ElevatedButton(
                     key: const Key('upgrade_plus_btn'),
-                    onPressed: user.isPlus ? null : controller.upgradeToDreamPlus,
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PlusPaymentScreen(controller: controller),
+                        ),
+                      );
+                    },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: DreamColors.lime,
-                      foregroundColor: DreamColors.ink,
-                      disabledBackgroundColor: Colors.white24,
-                      disabledForegroundColor: Colors.white,
+                      backgroundColor: user.isPlus ? Colors.white24 : DreamColors.lime,
+                      foregroundColor: user.isPlus ? Colors.white : DreamColors.ink,
                       shape: const StadiumBorder(),
                       elevation: 0,
                     ),

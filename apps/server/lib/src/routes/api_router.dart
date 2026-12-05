@@ -3,6 +3,7 @@ import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 import '../audio/wav_generator.dart';
 import '../auth/jwt_service.dart';
+import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import '../repositories/music_repository.dart';
 
@@ -41,10 +42,14 @@ class ApiRouter {
     r.get('/api/v1/users/me/settings', _getSettings);
     r.patch('/api/v1/users/me/settings', _updateSettings);
 
-    // --- Subscriptions (Dream.plus) ---
+    // --- Subscriptions (Dream.plus & QR Payment) ---
     r.get('/api/v1/subscriptions/plans', _getSubscriptionPlans);
     r.post('/api/v1/subscriptions/checkout', _upgradePlus);
     r.post('/api/v1/subscriptions/cancel', _cancelSubscription);
+    r.post('/api/v1/subscriptions/qr-orders', _createQrOrder);
+    r.get('/api/v1/subscriptions/qr-orders/<orderId>', _getQrOrder);
+    r.post('/api/v1/subscriptions/qr-orders/<orderId>/confirm', _confirmQrOrder);
+    r.post('/api/v1/subscriptions/qr-orders/<orderId>/cancel', _cancelQrOrder);
 
     // --- Discover & Notifications ---
     r.get('/api/v1/discover', _getDiscover);
@@ -324,29 +329,7 @@ class ApiRouter {
 
   Future<Response> _getSubscriptionPlans(Request req) async {
     return _ok({
-      'items': [
-        {
-          'code': 'free',
-          'name': 'Dream Free',
-          'priceVnd': 0,
-          'interval': 'forever',
-          'features': ['Nghe nhạc chuẩn 256kbps', 'Bản phối mỗi ngày', 'Nhận diện giai điệu'],
-        },
-        {
-          'code': 'dream_plus_monthly',
-          'name': 'Dream.plus Tháng',
-          'priceVnd': 59000,
-          'interval': 'month',
-          'features': ['Không quảng cáo', 'Nhạc Lossless FLAC', 'Tải xuống ngoại tuyến không giới hạn'],
-        },
-        {
-          'code': 'dream_plus_yearly',
-          'name': 'Dream.plus Năm',
-          'priceVnd': 590000,
-          'interval': 'year',
-          'features': ['Tiết kiệm 17%', 'Không quảng cáo', 'Nhạc Lossless FLAC'],
-        },
-      ],
+      'items': DreamSubscriptionCatalog.allPlans.map((p) => p.toJson()).toList(),
     });
   }
 
@@ -355,8 +338,7 @@ class ApiRouter {
     if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
     return _withJson(req, (body) async {
       final planCode = body['planCode'] as String? ?? 'dream_plus_monthly';
-      const allowedPlans = {'dream_plus_monthly', 'dream_plus_yearly'};
-      if (!allowedPlans.contains(planCode)) {
+      if (DreamSubscriptionCatalog.findPurchasablePlan(planCode) == null) {
         return _error(400, 'INVALID_PLAN', 'Gói Dream.plus không hợp lệ.');
       }
       final updated = await _repo.upgradeToPlus(userId, planCode: planCode);
@@ -371,6 +353,69 @@ class ApiRouter {
     final updated = await _repo.cancelSubscription(userId);
     if (updated == null) return _error(404, 'USER_NOT_FOUND', 'Không tìm thấy người dùng.');
     return _ok(updated.toJson());
+  }
+
+  Future<Response> _createQrOrder(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final planCode = body['planCode'] as String? ?? 'dream_plus_monthly';
+      final method = body['paymentMethod'] as String? ?? 'vietqr';
+      final order = await _repo.createQrPaymentOrder(
+        userId: userId,
+        planCode: planCode,
+        paymentMethod: method,
+      );
+      if (order == null) {
+        return _error(400, 'INVALID_PLAN', 'Gói Dream.plus không hợp lệ.');
+      }
+      return _ok(order.toJson(), statusCode: 201);
+    });
+  }
+
+  Future<Response> _getQrOrder(Request req, String orderId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final order = await _repo.getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return _error(404, 'ORDER_NOT_FOUND', 'Không tìm thấy đơn thanh toán.');
+    }
+    return _ok(order.toJson());
+  }
+
+  Future<Response> _confirmQrOrder(Request req, String orderId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final result = await _repo.confirmPaymentOrder(userId, orderId);
+    return switch (result.status) {
+      MutationStatus.ok => _ok({
+          'order': result.order!.toJson(),
+          'user': result.user!.toJson(),
+        }),
+      MutationStatus.conflict => _error(
+          409,
+          'ORDER_NOT_PAYABLE',
+          'Đơn thanh toán đã hết hạn hoặc bị hủy (${result.order?.status}).',
+        ),
+      MutationStatus.notFound || MutationStatus.forbidden =>
+        _error(404, 'ORDER_NOT_FOUND', 'Không tìm thấy đơn thanh toán.'),
+    };
+  }
+
+  Future<Response> _cancelQrOrder(Request req, String orderId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final result = await _repo.cancelPaymentOrder(userId, orderId);
+    return switch (result.status) {
+      MutationStatus.ok => _ok(result.order!.toJson()),
+      MutationStatus.conflict => _error(
+          409,
+          'ORDER_ALREADY_FINALIZED',
+          'Không thể hủy đơn ở trạng thái ${result.order?.status}.',
+        ),
+      MutationStatus.notFound || MutationStatus.forbidden =>
+        _error(404, 'ORDER_NOT_FOUND', 'Không tìm thấy đơn thanh toán.'),
+    };
   }
 
   Future<Response> _getDiscover(Request req) async {
@@ -805,7 +850,7 @@ class ApiRouter {
       MutationStatus.ok => _ok({'deleted': true}),
       MutationStatus.forbidden =>
         _error(403, 'FORBIDDEN', 'Bạn không có quyền xóa playlist này.'),
-      MutationStatus.notFound =>
+      MutationStatus.notFound || MutationStatus.conflict =>
         _error(404, 'PLAYLIST_NOT_FOUND', 'Không tìm thấy playlist.'),
     };
   }
@@ -815,7 +860,7 @@ class ApiRouter {
       MutationStatus.ok => _ok(result.playlist!.toJson(includeTracks: true)),
       MutationStatus.forbidden =>
         _error(403, 'FORBIDDEN', 'Bạn không có quyền chỉnh sửa playlist này.'),
-      MutationStatus.notFound =>
+      MutationStatus.notFound || MutationStatus.conflict =>
         _error(404, 'NOT_FOUND', 'Không tìm thấy playlist hoặc bài hát.'),
     };
   }

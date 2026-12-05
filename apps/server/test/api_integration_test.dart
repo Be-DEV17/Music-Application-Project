@@ -393,7 +393,7 @@ void main() {
       (((jsonDecode(plansRes.body) as Map<String, dynamic>)['data']
           as Map<String, dynamic>)['items'] as List)
           .length,
-      3,
+      4,
     );
 
     final plusRes = await http.post(
@@ -423,5 +423,70 @@ void main() {
           as Map<String, dynamic>)['subscription'] as Map<String, dynamic>)['tier'],
       'free',
     );
+  });
+
+  test('Dream.plus QR payment order lifecycle (create, status, confirm, cancel)', () async {
+    final auth = await loginSeedUser();
+    final headers = {'authorization': 'Bearer ${auth.accessToken}', 'content-type': 'application/json'};
+
+    // Create VietQR order for yearly plan
+    final createRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders'),
+      headers: headers,
+      body: jsonEncode({'planCode': 'dream_plus_yearly', 'paymentMethod': 'vietqr'}),
+    );
+    expect(createRes.statusCode, 201);
+    final order = (jsonDecode(createRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final orderId = order['id'] as String;
+    expect(order['amountVnd'], 590000);
+    expect(order['status'], 'pending');
+    expect(order['qrPayload'], contains('DREAMPLUS'));
+
+    // Poll order status
+    final getRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders/$orderId'),
+      headers: headers,
+    );
+    expect(getRes.statusCode, 200);
+    expect(((jsonDecode(getRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['status'], 'pending');
+
+    // Confirm QR payment -> activates Dream.plus + unlocks lossless
+    final confirmRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders/$orderId/confirm'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(confirmRes.statusCode, 200);
+    final confirmData = (jsonDecode(confirmRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((confirmData['order'] as Map<String, dynamic>)['status'], 'paid');
+    expect(((confirmData['user'] as Map<String, dynamic>)['subscription'] as Map<String, dynamic>)['tier'], 'plus');
+
+    // Cancel a fresh order -> confirming cancelled order returns 409 Conflict
+    final order2Res = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders'),
+      headers: headers,
+      body: jsonEncode({'planCode': 'dream_plus_student', 'paymentMethod': 'momo_qr'}),
+    );
+    final order2Id =
+        ((jsonDecode(order2Res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id']
+            as String;
+
+    final cancelOrderRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders/$order2Id/cancel'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(cancelOrderRes.statusCode, 200);
+    expect(
+      ((jsonDecode(cancelOrderRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['status'],
+      'cancelled',
+    );
+
+    final confirmCancelledRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders/$order2Id/confirm'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(confirmCancelledRes.statusCode, 409);
   });
 }

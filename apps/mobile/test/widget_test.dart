@@ -176,6 +176,75 @@ http.Client _buildMockHttpClient() {
       playlists.insert(0, created);
       return ok(created, status: 201);
     }
+    if (path == '/api/v1/subscriptions/plans') {
+      return ok({
+        'items': [
+          {
+            'code': 'free',
+            'name': 'Dream Free',
+            'priceVnd': 0,
+            'interval': 'forever',
+            'badge': 'Mặc định',
+            'features': ['Nghe nhạc chuẩn 256kbps'],
+          },
+          {
+            'code': 'dream_plus_monthly',
+            'name': 'Dream.plus Tháng',
+            'priceVnd': 59000,
+            'interval': 'month',
+            'badge': 'Phổ biến',
+            'features': ['Không quảng cáo', 'Nhạc Lossless FLAC'],
+          },
+          {
+            'code': 'dream_plus_yearly',
+            'name': 'Dream.plus Năm',
+            'priceVnd': 590000,
+            'interval': 'year',
+            'badge': 'Tiết kiệm 17%',
+            'features': ['Không quảng cáo', 'Nhạc Lossless FLAC'],
+          },
+        ],
+      });
+    }
+    if (path == '/api/v1/subscriptions/qr-orders' && request.method == 'POST') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final planCode = body['planCode'] as String? ?? 'dream_plus_monthly';
+      final isYearly = planCode == 'dream_plus_yearly';
+      return ok({
+        'id': 'ord_mock_1',
+        'planCode': planCode,
+        'planName': isYearly ? 'Dream.plus Năm' : 'Dream.plus Tháng',
+        'amountVnd': isYearly ? 590000 : 59000,
+        'paymentMethod': body['paymentMethod'] ?? 'vietqr',
+        'qrPayload': '00020101021238540010A000000727DREAMPLUSORDMOCK1',
+        'bankName': 'MB Bank',
+        'accountNumber': '088820269999',
+        'accountName': 'DREAM MUSIC JSC',
+        'transferContent': 'DREAMPLUS ORDMOCK1',
+        'status': 'pending',
+        'expiresAt': DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+      }, status: 201);
+    }
+    if (path == '/api/v1/subscriptions/qr-orders/ord_mock_1/confirm') {
+      isPlus = true;
+      return ok({
+        'order': {
+          'id': 'ord_mock_1',
+          'planCode': 'dream_plus_yearly',
+          'planName': 'Dream.plus Năm',
+          'amountVnd': 590000,
+          'paymentMethod': 'vietqr',
+          'qrPayload': '00020101021238540010A000000727DREAMPLUSORDMOCK1',
+          'bankName': 'MB Bank',
+          'accountNumber': '088820269999',
+          'accountName': 'DREAM MUSIC JSC',
+          'transferContent': 'DREAMPLUS ORDMOCK1',
+          'status': 'paid',
+          'expiresAt': DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+        },
+        'user': userJson(),
+      });
+    }
     if (path == '/api/v1/subscriptions/checkout') {
       isPlus = true;
       return ok(userJson());
@@ -244,13 +313,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Đêm mưa Sài Gòn'), findsOneWidget);
 
-    // 5. Navigate to Profile tab & upgrade to Dream.plus
+    // 5. Navigate to Profile tab -> open Dream.plus QR Payment page & complete checkout
     await tester.tap(find.text('Cá nhân').last);
     await tester.pumpAndSettle();
     expect(find.text('Minh Anh'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('upgrade_plus_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('upgrade_plus_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Nâng cấp Dream.plus'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('plan_card_dream_plus_yearly')));
+    await tester.tap(find.byKey(const Key('plan_card_dream_plus_yearly')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('generate_qr_order_btn')));
+    await tester.tap(find.byKey(const Key('generate_qr_order_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Quét mã QR để thanh toán'), findsOneWidget);
+    expect(find.byKey(const Key('vietqr_code_widget')), findsOneWidget);
+    expect(find.text('DREAMPLUS ORDMOCK1'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('confirm_qr_payment_btn')));
+    await tester.tap(find.byKey(const Key('confirm_qr_payment_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Thanh toán thành công!'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('qr_done_back_btn')));
     await tester.pumpAndSettle();
     expect(find.text('Đã kích hoạt Plus ✓'), findsOneWidget);
 

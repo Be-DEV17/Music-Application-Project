@@ -22,6 +22,9 @@ class DreamAppController extends ChangeNotifier {
   List<DreamGenre> genres = const [];
   List<DreamSearchHistory> recentSearches = const [];
   DreamLibraryData? libraryData;
+  List<DreamSubscriptionPlan> subscriptionPlans = const [];
+  DreamPaymentOrder? activeQrOrder;
+  bool isBillingBusy = false;
 
   String searchQuery = '';
   List<DreamTrack> searchTracks = const [];
@@ -340,6 +343,160 @@ class DreamAppController extends ChangeNotifier {
       user = await api.upgradeToPlus();
       notifyListeners();
     }
+  }
+
+  Future<void> loadSubscriptionPlans() async {
+    if (isConnected) {
+      try {
+        subscriptionPlans = await api.getSubscriptionPlans();
+        notifyListeners();
+        return;
+      } catch (_) {}
+    }
+    subscriptionPlans = const [
+      DreamSubscriptionPlan(
+        code: 'dream_plus_monthly',
+        name: 'Dream.plus Tháng',
+        priceVnd: 59000,
+        interval: 'month',
+        badge: 'Phổ biến',
+        features: ['Không quảng cáo', 'Nhạc Lossless FLAC', 'Tải ngoại tuyến'],
+      ),
+      DreamSubscriptionPlan(
+        code: 'dream_plus_yearly',
+        name: 'Dream.plus Năm',
+        priceVnd: 590000,
+        interval: 'year',
+        badge: 'Tiết kiệm 17%',
+        features: ['Tiết kiệm 2 tháng', 'Không quảng cáo', 'Nhạc Lossless FLAC'],
+      ),
+      DreamSubscriptionPlan(
+        code: 'dream_plus_student',
+        name: 'Dream.plus Sinh viên',
+        priceVnd: 29000,
+        interval: 'month',
+        badge: 'Ưu đãi 50%',
+        features: ['Không quảng cáo', 'Nhạc Lossless FLAC'],
+      ),
+    ];
+    notifyListeners();
+  }
+
+  Future<void> createQrOrder(String planCode, {String paymentMethod = 'vietqr'}) async {
+    isBillingBusy = true;
+    notifyListeners();
+    try {
+      if (isConnected) {
+        activeQrOrder = await api.createQrOrder(
+          planCode: planCode,
+          paymentMethod: paymentMethod,
+        );
+      } else {
+        final plan = subscriptionPlans.firstWhere(
+          (p) => p.code == planCode,
+          orElse: () => const DreamSubscriptionPlan(
+            code: 'dream_plus_monthly',
+            name: 'Dream.plus Tháng',
+            priceVnd: 59000,
+            interval: 'month',
+            badge: 'Phổ biến',
+            features: [],
+          ),
+        );
+        activeQrOrder = DreamPaymentOrder(
+          id: 'ord_offline_demo',
+          planCode: plan.code,
+          planName: plan.name,
+          amountVnd: plan.priceVnd,
+          paymentMethod: paymentMethod,
+          qrPayload: '00020101021238540010A0000007270124000697042201120888202699990208QRIBFTTA',
+          bankName: 'MB Bank',
+          accountNumber: '088820269999',
+          accountName: 'DREAM MUSIC JSC',
+          transferContent: 'DREAMPLUS ORDOFFLINEDEMO',
+          status: 'pending',
+          expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+        );
+      }
+    } finally {
+      isBillingBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshQrOrderStatus() async {
+    final order = activeQrOrder;
+    if (order == null || !isConnected) return;
+    activeQrOrder = await api.getQrOrder(order.id);
+    if (activeQrOrder!.isPaid) {
+      user = await api.getProfile();
+      grantedQuality = 'lossless';
+    }
+    notifyListeners();
+  }
+
+  Future<void> confirmQrOrder() async {
+    final order = activeQrOrder;
+    if (order == null) return;
+    isBillingBusy = true;
+    notifyListeners();
+    try {
+      if (isConnected) {
+        final res = await api.confirmQrOrder(order.id);
+        activeQrOrder = res.order;
+        user = res.user;
+      } else if (user != null) {
+        activeQrOrder = DreamPaymentOrder(
+          id: order.id,
+          planCode: order.planCode,
+          planName: order.planName,
+          amountVnd: order.amountVnd,
+          paymentMethod: order.paymentMethod,
+          qrPayload: order.qrPayload,
+          bankName: order.bankName,
+          accountNumber: order.accountNumber,
+          accountName: order.accountName,
+          transferContent: order.transferContent,
+          status: 'paid',
+          expiresAt: order.expiresAt,
+          paidAt: DateTime.now().toUtc().toIso8601String(),
+        );
+        user = DreamUser(
+          id: user!.id,
+          email: user!.email,
+          handle: user!.handle,
+          displayName: user!.displayName,
+          avatarUrl: user!.avatarUrl,
+          playlistCount: user!.playlistCount,
+          likedTrackCount: user!.likedTrackCount,
+          followingCount: user!.followingCount,
+          planTier: 'plus',
+          audioQuality: user!.audioQuality,
+          sleepTimerMinutes: user!.sleepTimerMinutes,
+        );
+      }
+      grantedQuality = 'lossless';
+    } finally {
+      isBillingBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> cancelQrOrder() async {
+    final order = activeQrOrder;
+    if (order == null) return;
+    if (isConnected && order.isPending) {
+      try {
+        await api.cancelQrOrder(order.id);
+      } catch (_) {}
+    }
+    activeQrOrder = null;
+    notifyListeners();
+  }
+
+  void clearActiveQrOrder() {
+    activeQrOrder = null;
+    notifyListeners();
   }
 
   Future<void> _loadTrackStreamAndLyrics(DreamTrack track) async {

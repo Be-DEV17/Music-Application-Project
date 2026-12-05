@@ -10,7 +10,7 @@ class AuthRecord {
   final String passwordHash;
 }
 
-enum MutationStatus { ok, notFound, forbidden }
+enum MutationStatus { ok, notFound, forbidden, conflict }
 
 class PlaylistMutationResult {
   const PlaylistMutationResult({
@@ -20,6 +20,18 @@ class PlaylistMutationResult {
 
   final MutationStatus status;
   final PlaylistItem? playlist;
+}
+
+class PaymentOrderMutationResult {
+  const PaymentOrderMutationResult({
+    required this.status,
+    this.order,
+    this.user,
+  });
+
+  final MutationStatus status;
+  final PaymentOrder? order;
+  final UserProfile? user;
 }
 
 /// Data access contract implemented by both PostgreSQL and InMemory repositories.
@@ -54,6 +66,14 @@ abstract class MusicRepository {
   });
   Future<UserProfile?> upgradeToPlus(String userId, {String planCode = 'dream_plus_monthly'});
   Future<UserProfile?> cancelSubscription(String userId);
+  Future<PaymentOrder?> createQrPaymentOrder({
+    required String userId,
+    required String planCode,
+    String paymentMethod = 'vietqr',
+  });
+  Future<PaymentOrder?> getPaymentOrder(String userId, String orderId);
+  Future<PaymentOrderMutationResult> confirmPaymentOrder(String userId, String orderId);
+  Future<PaymentOrderMutationResult> cancelPaymentOrder(String userId, String orderId);
 
   // --- Discover & Notifications ---
   Future<DiscoverPayload> getDiscover({
