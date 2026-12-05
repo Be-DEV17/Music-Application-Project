@@ -3,7 +3,6 @@ import '../models/music_models.dart';
 import 'music_repository.dart';
 
 /// Seeded in-memory implementation matching `db/migrations/002_seed.sql`.
-/// Used for fast isolated automated tests and local fallback when PostgreSQL is offline.
 class InMemoryMusicRepository implements MusicRepository {
   InMemoryMusicRepository() {
     _seed();
@@ -12,9 +11,14 @@ class InMemoryMusicRepository implements MusicRepository {
   final Map<String, _UserState> _users = {};
   final List<MoodChip> _moods = [];
   final List<GenreItem> _genres = [];
+  final Map<String, ArtistItem> _artists = {};
+  final Map<String, AlbumItem> _albums = {};
   final Map<String, TrackItem> _tracks = {};
   final Map<String, _PlaylistState> _playlists = {};
   final Map<String, List<SearchHistoryItem>> _searchHistory = {};
+  final Map<String, List<NotificationItem>> _notifications = {};
+  final Map<String, List<ListeningHistoryEntry>> _listeningHistory = {};
+  final Map<String, PlayerStateSnapshot> _playerStates = {};
   int _idSeq = 100;
 
   void _seed() {
@@ -26,11 +30,13 @@ class InMemoryMusicRepository implements MusicRepository {
       avatarUrl: 'https://picsum.photos/seed/minhanh/200/200',
       passwordHash: JwtService.hashPassword('dream2026'),
       planTier: 'free',
-      followingCount: 12,
       audioQuality: 'auto',
       sleepTimerMinutes: 0,
+      wifiOnlyDownload: true,
+      normalizeVolume: true,
       likedTrackIds: {'trk_buoc_qua_mua_co_don', 'trk_mot_chieu_lo_dang'},
       downloadedTrackIds: {'trk_buoc_qua_mua_co_don', 'trk_troi_giua_thanh_pho'},
+      followedArtistIds: {'art_vu', 'art_mo'},
     );
 
     _moods.addAll(const [
@@ -71,11 +77,76 @@ class InMemoryMusicRepository implements MusicRepository {
       ),
     ]);
 
+    _artists['art_vu'] = const ArtistItem(
+      id: 'art_vu',
+      name: 'Vũ.',
+      slug: 'vu',
+      avatarUrl: 'https://picsum.photos/seed/artvu/200/200',
+      verified: true,
+    );
+    _artists['art_mo'] = const ArtistItem(
+      id: 'art_mo',
+      name: 'mơ.',
+      slug: 'mo',
+      avatarUrl: 'https://picsum.photos/seed/artmo/200/200',
+      verified: true,
+    );
+    _artists['art_thinhsuy'] = const ArtistItem(
+      id: 'art_thinhsuy',
+      name: 'Thịnh Suy',
+      slug: 'thinh-suy',
+      avatarUrl: 'https://picsum.photos/seed/thinhsuy/200/200',
+      verified: true,
+    );
+    _artists['art_ngot'] = const ArtistItem(
+      id: 'art_ngot',
+      name: 'Ngọt',
+      slug: 'ngot',
+      avatarUrl: 'https://picsum.photos/seed/ngot/200/200',
+      verified: true,
+    );
+    _artists['art_tlinh'] = const ArtistItem(
+      id: 'art_tlinh',
+      name: 'tlinh',
+      slug: 'tlinh',
+      avatarUrl: 'https://picsum.photos/seed/tlinh/200/200',
+      verified: true,
+    );
+
+    _albums['alb_mot_van_nam'] = const AlbumItem(
+      id: 'alb_mot_van_nam',
+      artistId: 'art_vu',
+      artistName: 'Vũ.',
+      title: 'Một Vạn Năm',
+      coverUrl: 'https://picsum.photos/seed/motvannam/400/400',
+      releaseDate: '2022-09-14',
+      albumType: 'album',
+    );
+    _albums['alb_mo_late_night'] = const AlbumItem(
+      id: 'alb_mo_late_night',
+      artistId: 'art_mo',
+      artistName: 'mơ.',
+      title: 'Trôi Giữa Thành Phố',
+      coverUrl: 'https://picsum.photos/seed/latenight/400/400',
+      releaseDate: '2025-11-01',
+      albumType: 'ep',
+    );
+    _albums['alb_thinh_suy'] = const AlbumItem(
+      id: 'alb_thinh_suy',
+      artistId: 'art_thinhsuy',
+      artistName: 'Thịnh Suy',
+      title: 'Một Đêm Say',
+      coverUrl: 'https://picsum.photos/seed/motdemsay/400/400',
+      releaseDate: '2020-05-10',
+      albumType: 'single',
+    );
+
     _tracks['trk_buoc_qua_mua_co_don'] = const TrackItem(
       id: 'trk_buoc_qua_mua_co_don',
       title: 'Bước qua mùa cô đơn',
       artistId: 'art_vu',
       artistName: 'Vũ.',
+      albumId: 'alb_mot_van_nam',
       albumTitle: 'Một Vạn Năm',
       durationMs: 278000,
       coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
@@ -96,6 +167,7 @@ class InMemoryMusicRepository implements MusicRepository {
       title: 'Một chiều lơ đãng',
       artistId: 'art_mo',
       artistName: 'mơ.',
+      albumId: 'alb_mo_late_night',
       albumTitle: 'Trôi Giữa Thành Phố',
       durationMs: 214000,
       coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
@@ -115,6 +187,7 @@ class InMemoryMusicRepository implements MusicRepository {
       title: 'Trôi giữa thành phố',
       artistId: 'art_mo',
       artistName: 'mơ.',
+      albumId: 'alb_mo_late_night',
       albumTitle: 'Trôi Giữa Thành Phố',
       durationMs: 236000,
       coverUrl: 'https://picsum.photos/seed/raincar/400/400',
@@ -134,6 +207,7 @@ class InMemoryMusicRepository implements MusicRepository {
       title: 'Một đêm say',
       artistId: 'art_thinhsuy',
       artistName: 'Thịnh Suy',
+      albumId: 'alb_thinh_suy',
       albumTitle: 'Một Đêm Say',
       durationMs: 252000,
       coverUrl: 'https://picsum.photos/seed/motdemsay/400/400',
@@ -152,6 +226,7 @@ class InMemoryMusicRepository implements MusicRepository {
       title: 'Những ngày dịu dàng',
       artistId: 'art_mo',
       artistName: 'mơ.',
+      albumId: 'alb_mo_late_night',
       albumTitle: 'Trôi Giữa Thành Phố',
       durationMs: 198000,
       coverUrl: 'https://picsum.photos/seed/purplehoodie/400/400',
@@ -263,6 +338,30 @@ class InMemoryMusicRepository implements MusicRepository {
         coverUrl: 'https://picsum.photos/seed/raincar/400/400',
       ),
     ];
+
+    _notifications['usr_minhanh'] = [
+      const NotificationItem(
+        id: 'ntf_1',
+        title: 'Bản phối mới hôm nay đã sẵn sàng',
+        body: 'Bật mood. Chạm cảm xúc. — Tuyển tập Indie Việt dành riêng cho bạn.',
+        unread: true,
+        createdAt: '2026-12-05T07:00:00Z',
+      ),
+      const NotificationItem(
+        id: 'ntf_2',
+        title: 'Vũ. vừa phát hành phiên bản acoustic',
+        body: 'Nghe ngay Bước qua mùa cô đơn trên Dream.',
+        unread: false,
+        createdAt: '2026-12-04T18:30:00Z',
+      ),
+    ];
+
+    _playerStates['usr_minhanh'] = const PlayerStateSnapshot(
+      currentTrackId: 'trk_buoc_qua_mua_co_don',
+      positionMs: 42000,
+      isPlaying: true,
+      queueTrackIds: ['trk_buoc_qua_mua_co_don', 'trk_mot_chieu_lo_dang', 'trk_troi_giua_thanh_pho'],
+    );
   }
 
   TrackItem _hydrateTrack(String userId, TrackItem track) {
@@ -270,6 +369,30 @@ class InMemoryMusicRepository implements MusicRepository {
     return track.copyWith(
       isLiked: user?.likedTrackIds.contains(track.id) ?? false,
       isDownloaded: user?.downloadedTrackIds.contains(track.id) ?? false,
+    );
+  }
+
+  ArtistItem _hydrateArtist(String userId, ArtistItem artist, {bool includeDetails = false}) {
+    final user = _users[userId];
+    final following = user?.followedArtistIds.contains(artist.id) ?? false;
+    final topTracks = includeDetails
+        ? _tracks.values
+            .where((t) => t.artistId == artist.id)
+            .map((t) => _hydrateTrack(userId, t))
+            .toList()
+        : const <TrackItem>[];
+    final albums = includeDetails
+        ? _albums.values.where((a) => a.artistId == artist.id).toList()
+        : const <AlbumItem>[];
+    return ArtistItem(
+      id: artist.id,
+      name: artist.name,
+      slug: artist.slug,
+      avatarUrl: artist.avatarUrl,
+      verified: artist.verified,
+      isFollowing: following,
+      topTracks: topTracks,
+      albums: albums,
     );
   }
 
@@ -299,6 +422,7 @@ class InMemoryMusicRepository implements MusicRepository {
       isEditorial: state.isEditorial,
       isDownloaded: downloaded,
       moodSlug: state.moodSlug,
+      isPublic: state.isPublic,
       tracks: hydratedTracks,
     );
   }
@@ -312,11 +436,13 @@ class InMemoryMusicRepository implements MusicRepository {
       displayName: u.displayName,
       avatarUrl: u.avatarUrl,
       planTier: u.planTier,
-      playlistCount: ownPlaylists + 1,
+      playlistCount: ownPlaylists,
       likedTrackCount: u.likedTrackIds.length,
-      followingCount: u.followingCount,
+      followingCount: u.followedArtistIds.length,
       audioQuality: u.audioQuality,
       sleepTimerMinutes: u.sleepTimerMinutes,
+      wifiOnlyDownload: u.wifiOnlyDownload,
+      normalizeVolume: u.normalizeVolume,
     );
   }
 
@@ -329,6 +455,14 @@ class InMemoryMusicRepository implements MusicRepository {
       }
     }
     return null;
+  }
+
+  @override
+  Future<bool> isHandleTaken(String handle, {String? excludeUserId}) async {
+    final normalized = handle.trim().toLowerCase();
+    return _users.values.any(
+      (u) => u.handle.toLowerCase() == normalized && u.id != excludeUserId,
+    );
   }
 
   @override
@@ -347,14 +481,25 @@ class InMemoryMusicRepository implements MusicRepository {
       avatarUrl: 'https://picsum.photos/seed/$id/200/200',
       passwordHash: passwordHash,
       planTier: 'free',
-      followingCount: 0,
       audioQuality: 'auto',
       sleepTimerMinutes: 0,
+      wifiOnlyDownload: true,
+      normalizeVolume: true,
       likedTrackIds: <String>{},
       downloadedTrackIds: <String>{},
+      followedArtistIds: <String>{},
     );
     _users[id] = user;
     _searchHistory[id] = [];
+    _notifications[id] = [
+      NotificationItem(
+        id: 'ntf_welcome_$id',
+        title: 'Chào mừng đến với Dream',
+        body: 'Khám phá những giai điệu hợp gu của bạn ngay hôm nay.',
+        unread: true,
+        createdAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+    ];
     return _buildUserProfile(user);
   }
 
@@ -386,23 +531,50 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<bool> updateUserPassword({
+    required String userId,
+    required String currentPasswordHash,
+    required String newPasswordHash,
+  }) async {
+    final u = _users[userId];
+    if (u == null || u.passwordHash != currentPasswordHash) return false;
+    u.passwordHash = newPasswordHash;
+    return true;
+  }
+
+  @override
   Future<UserProfile?> updateUserSettings({
     required String userId,
     String? audioQuality,
     int? sleepTimerMinutes,
+    bool? wifiOnlyDownload,
+    bool? normalizeVolume,
   }) async {
     final u = _users[userId];
     if (u == null) return null;
     if (audioQuality != null) u.audioQuality = audioQuality;
     if (sleepTimerMinutes != null) u.sleepTimerMinutes = sleepTimerMinutes;
+    if (wifiOnlyDownload != null) u.wifiOnlyDownload = wifiOnlyDownload;
+    if (normalizeVolume != null) u.normalizeVolume = normalizeVolume;
     return _buildUserProfile(u);
   }
 
   @override
-  Future<UserProfile?> upgradeToPlus(String userId) async {
+  Future<UserProfile?> upgradeToPlus(
+    String userId, {
+    String planCode = 'dream_plus_monthly',
+  }) async {
     final u = _users[userId];
     if (u == null) return null;
     u.planTier = 'plus';
+    return _buildUserProfile(u);
+  }
+
+  @override
+  Future<UserProfile?> cancelSubscription(String userId) async {
+    final u = _users[userId];
+    if (u == null) return null;
+    u.planTier = 'free';
     return _buildUserProfile(u);
   }
 
@@ -416,13 +588,7 @@ class InMemoryMusicRepository implements MusicRepository {
         .toList();
 
     final hero = _hydratePlaylist(userId, _playlists['pl_daily_mood_01']!, withTracks: true);
-
-    final matches = _playlists.values
-        .where((p) => p.id != 'pl_daily_mood_01')
-        .where((p) => moodSlug == 'for_you' || p.moodSlug == moodSlug || p.isEditorial)
-        .map((p) => _hydratePlaylist(userId, p))
-        .toList();
-
+    final matches = await getTasteMatches(userId: userId, moodSlug: moodSlug);
     final featuredTracks = _tracks.values
         .where((t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug))
         .map((t) => _hydrateTrack(userId, t))
@@ -437,7 +603,67 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<List<PlaylistItem>> getTasteMatches({
+    required String userId,
+    String moodSlug = 'for_you',
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final filtered = _playlists.values
+        .where((p) => p.id != 'pl_daily_mood_01')
+        .where((p) => moodSlug == 'for_you' || p.moodSlug == moodSlug || p.isEditorial)
+        .map((p) => _hydratePlaylist(userId, p))
+        .toList();
+    if (offset >= filtered.length) return const [];
+    final end = (offset + limit).clamp(0, filtered.length);
+    return filtered.sublist(offset, end);
+  }
+
+  @override
+  Future<List<NotificationItem>> getNotifications(String userId) async {
+    return List.unmodifiable(_notifications[userId] ?? const []);
+  }
+
+  @override
+  Future<void> markNotificationsRead(String userId, {String? notificationId}) async {
+    final list = _notifications[userId];
+    if (list == null) return;
+    for (var i = 0; i < list.length; i++) {
+      if (notificationId == null || list[i].id == notificationId) {
+        list[i] = list[i].copyWith(unread: false);
+      }
+    }
+  }
+
+  @override
   Future<List<GenreItem>> getGenres() async => List.unmodifiable(_genres);
+
+  @override
+  Future<Map<String, dynamic>?> getGenreDetail(String userId, String slug) async {
+    GenreItem? genre;
+    for (final g in _genres) {
+      if (g.slug == slug) {
+        genre = g;
+        break;
+      }
+    }
+    if (genre == null) return null;
+
+    final tracks = _tracks.values
+        .where((t) => t.genreSlug == slug)
+        .map((t) => _hydrateTrack(userId, t))
+        .toList();
+    final playlists = _playlists.values
+        .where((p) => p.genreLabel.toLowerCase().contains(genre!.name.split(' ').first.toLowerCase()))
+        .map((p) => _hydratePlaylist(userId, p))
+        .toList();
+
+    return {
+      'genre': genre.toJson(),
+      'tracks': tracks.map((t) => t.toJson()).toList(),
+      'playlists': playlists.map((p) => p.toJson()).toList(),
+    };
+  }
 
   @override
   Future<Map<String, dynamic>> search({
@@ -446,29 +672,50 @@ class InMemoryMusicRepository implements MusicRepository {
     String type = 'all',
   }) async {
     final q = query.trim().toLowerCase();
-    final matchedTracks = _tracks.values
-        .where((t) =>
-            q.isEmpty ||
-            t.title.toLowerCase().contains(q) ||
-            t.artistName.toLowerCase().contains(q) ||
-            t.genreSlug.toLowerCase().contains(q))
-        .map((t) => _hydrateTrack(userId, t))
-        .toList();
+    final matchedTracks = (type == 'all' || type == 'track')
+        ? _tracks.values
+            .where((t) =>
+                q.isEmpty ||
+                t.title.toLowerCase().contains(q) ||
+                t.artistName.toLowerCase().contains(q) ||
+                t.genreSlug.toLowerCase().contains(q))
+            .map((t) => _hydrateTrack(userId, t))
+            .toList()
+        : const <TrackItem>[];
 
-    final matchedPlaylists = _playlists.values
-        .where((p) =>
-            q.isEmpty ||
-            p.title.toLowerCase().contains(q) ||
-            p.curatorName.toLowerCase().contains(q) ||
-            p.genreLabel.toLowerCase().contains(q))
-        .map((p) => _hydratePlaylist(userId, p))
-        .toList();
+    final matchedPlaylists = (type == 'all' || type == 'playlist')
+        ? _playlists.values
+            .where((p) =>
+                q.isEmpty ||
+                p.title.toLowerCase().contains(q) ||
+                p.curatorName.toLowerCase().contains(q) ||
+                p.genreLabel.toLowerCase().contains(q))
+            .map((p) => _hydratePlaylist(userId, p))
+            .toList()
+        : const <PlaylistItem>[];
+
+    final matchedArtists = (type == 'all' || type == 'artist')
+        ? _artists.values
+            .where((a) => q.isEmpty || a.name.toLowerCase().contains(q))
+            .map((a) => _hydrateArtist(userId, a))
+            .toList()
+        : const <ArtistItem>[];
+
+    final matchedAlbums = (type == 'all' || type == 'album')
+        ? _albums.values
+            .where((al) =>
+                q.isEmpty ||
+                al.title.toLowerCase().contains(q) ||
+                al.artistName.toLowerCase().contains(q))
+            .toList()
+        : const <AlbumItem>[];
 
     return {
       'query': query,
-      'tracks': (type == 'all' || type == 'track') ? matchedTracks.map((t) => t.toJson()).toList() : [],
-      'playlists':
-          (type == 'all' || type == 'playlist') ? matchedPlaylists.map((p) => p.toJson()).toList() : [],
+      'tracks': matchedTracks.map((t) => t.toJson()).toList(),
+      'playlists': matchedPlaylists.map((p) => p.toJson()).toList(),
+      'artists': matchedArtists.map((a) => a.toJson()).toList(),
+      'albums': matchedAlbums.map((al) => al.toJson()).toList(),
     };
   }
 
@@ -543,9 +790,88 @@ class InMemoryMusicRepository implements MusicRepository {
     required String source,
   }) async {
     final t = _tracks[trackId];
-    if (t != null && playedMs >= 10000) {
+    if (t == null) return;
+    if (playedMs >= 10000) {
       _tracks[trackId] = t.copyWith(playCount: t.playCount + 1);
     }
+    final list = _listeningHistory.putIfAbsent(userId, () => []);
+    list.insert(
+      0,
+      ListeningHistoryEntry(
+        track: _hydrateTrack(userId, _tracks[trackId]!),
+        playedMs: playedMs,
+        source: source,
+        playedAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+    );
+    if (list.length > 50) list.removeLast();
+  }
+
+  @override
+  Future<List<ListeningHistoryEntry>> getListeningHistory(
+    String userId, {
+    int limit = 20,
+  }) async {
+    final list = _listeningHistory[userId] ?? const [];
+    return list.take(limit).toList();
+  }
+
+  @override
+  Future<ArtistItem?> getArtist(String userId, String artistId) async {
+    final artist = _artists[artistId];
+    return artist == null ? null : _hydrateArtist(userId, artist, includeDetails: true);
+  }
+
+  @override
+  Future<bool> setArtistFollowed(String userId, String artistId, bool followed) async {
+    final u = _users[userId];
+    if (u == null || !_artists.containsKey(artistId)) return false;
+    if (followed) {
+      u.followedArtistIds.add(artistId);
+    } else {
+      u.followedArtistIds.remove(artistId);
+    }
+    return true;
+  }
+
+  @override
+  Future<AlbumItem?> getAlbum(String userId, String albumId) async {
+    final album = _albums[albumId];
+    if (album == null) return null;
+    final tracks = _tracks.values
+        .where((t) => t.albumId == albumId)
+        .map((t) => _hydrateTrack(userId, t))
+        .toList();
+    return AlbumItem(
+      id: album.id,
+      artistId: album.artistId,
+      artistName: album.artistName,
+      title: album.title,
+      coverUrl: album.coverUrl,
+      releaseDate: album.releaseDate,
+      albumType: album.albumType,
+      tracks: tracks,
+    );
+  }
+
+  @override
+  Future<PlayerStateSnapshot> getPlayerState(String userId) async {
+    return _playerStates[userId] ??
+        const PlayerStateSnapshot(
+          currentTrackId: 'trk_buoc_qua_mua_co_don',
+          positionMs: 0,
+          isPlaying: false,
+          queueTrackIds: ['trk_buoc_qua_mua_co_don'],
+        );
+  }
+
+  @override
+  Future<PlayerStateSnapshot> savePlayerState(
+    String userId,
+    PlayerStateSnapshot state,
+  ) async {
+    _playerStates[userId] = state;
+    return state;
   }
 
   @override
@@ -573,12 +899,22 @@ class InMemoryMusicRepository implements MusicRepository {
       playlists.sort((a, b) => b.trackCount.compareTo(a.trackCount));
     }
 
+    final followedArtists = (u?.followedArtistIds ?? const <String>{})
+        .map((id) => _artists[id])
+        .whereType<ArtistItem>()
+        .map((a) => _hydrateArtist(userId, a))
+        .toList();
+
+    final albums = _albums.values.toList();
+
     return LibraryOverview(
       likedCount: u?.likedTrackIds.length ?? liked.length,
       downloadedCount: u?.downloadedTrackIds.length ?? downloaded.length,
       playlists: playlists,
       likedTracks: liked,
       downloadedTracks: downloaded,
+      followedArtists: followedArtists,
+      albums: albums,
     );
   }
 
@@ -594,14 +930,15 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
-  Future<void> setTrackLiked(String userId, String trackId, bool liked) async {
+  Future<bool> setTrackLiked(String userId, String trackId, bool liked) async {
     final u = _users[userId];
-    if (u == null || !_tracks.containsKey(trackId)) return;
+    if (u == null || !_tracks.containsKey(trackId)) return false;
     if (liked) {
       u.likedTrackIds.add(trackId);
     } else {
       u.likedTrackIds.remove(trackId);
     }
+    return true;
   }
 
   @override
@@ -616,20 +953,23 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
-  Future<void> setTrackDownloaded(String userId, String trackId, bool downloaded) async {
+  Future<bool> setTrackDownloaded(String userId, String trackId, bool downloaded) async {
     final u = _users[userId];
-    if (u == null || !_tracks.containsKey(trackId)) return;
+    if (u == null || !_tracks.containsKey(trackId)) return false;
     if (downloaded) {
       u.downloadedTrackIds.add(trackId);
     } else {
       u.downloadedTrackIds.remove(trackId);
     }
+    return true;
   }
 
   @override
   Future<PlaylistItem?> getPlaylist(String userId, String playlistId) async {
     final state = _playlists[playlistId];
-    return state == null ? null : _hydratePlaylist(userId, state, withTracks: true);
+    if (state == null) return null;
+    if (!state.isPublic && state.ownerId != userId) return null;
+    return _hydratePlaylist(userId, state, withTracks: true);
   }
 
   @override
@@ -637,6 +977,7 @@ class InMemoryMusicRepository implements MusicRepository {
     required String userId,
     required String title,
     String description = '',
+    bool isPublic = true,
   }) async {
     final id = 'pl_${++_idSeq}';
     final state = _PlaylistState(
@@ -650,6 +991,7 @@ class InMemoryMusicRepository implements MusicRepository {
       genreLabel: 'Của bạn',
       displayTrackCount: 0,
       isEditorial: false,
+      isPublic: isPublic,
       moodSlug: 'for_you',
       trackIds: [],
     );
@@ -658,26 +1000,80 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
-  Future<PlaylistItem?> addTrackToPlaylist({
+  Future<PlaylistMutationResult> updatePlaylist({
+    required String userId,
+    required String playlistId,
+    String? title,
+    String? description,
+    bool? isPublic,
+  }) async {
+    final state = _playlists[playlistId];
+    if (state == null) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    if (state.ownerId != userId || state.isEditorial) {
+      return const PlaylistMutationResult(status: MutationStatus.forbidden);
+    }
+    if (title != null && title.trim().isNotEmpty) state.title = title.trim();
+    if (description != null) state.description = description.trim();
+    if (isPublic != null) state.isPublic = isPublic;
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: _hydratePlaylist(userId, state, withTracks: true),
+    );
+  }
+
+  @override
+  Future<PlaylistMutationResult> addTrackToPlaylist({
     required String userId,
     required String playlistId,
     required String trackId,
   }) async {
     final state = _playlists[playlistId];
-    if (state == null || !_tracks.containsKey(trackId)) return null;
+    if (state == null || !_tracks.containsKey(trackId)) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    if (state.ownerId != userId || state.isEditorial) {
+      return const PlaylistMutationResult(status: MutationStatus.forbidden);
+    }
     if (!state.trackIds.contains(trackId)) {
       state.trackIds.add(trackId);
       state.displayTrackCount = state.trackIds.length;
     }
-    return _hydratePlaylist(userId, state, withTracks: true);
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: _hydratePlaylist(userId, state, withTracks: true),
+    );
   }
 
   @override
-  Future<bool> deletePlaylist(String userId, String playlistId) async {
+  Future<PlaylistMutationResult> removeTrackFromPlaylist({
+    required String userId,
+    required String playlistId,
+    required String trackId,
+  }) async {
     final state = _playlists[playlistId];
-    if (state == null || state.ownerId != userId || state.isEditorial) return false;
+    if (state == null) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    if (state.ownerId != userId || state.isEditorial) {
+      return const PlaylistMutationResult(status: MutationStatus.forbidden);
+    }
+    state.trackIds.remove(trackId);
+    state.displayTrackCount = state.trackIds.length;
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: _hydratePlaylist(userId, state, withTracks: true),
+    );
+  }
+
+  @override
+  Future<MutationStatus> deletePlaylist(String userId, String playlistId) async {
+    final state = _playlists[playlistId];
+    if (state == null) return MutationStatus.notFound;
+    if (state.ownerId != userId || state.isEditorial) return MutationStatus.forbidden;
     _playlists.remove(playlistId);
-    return true;
+    return MutationStatus.ok;
   }
 }
 
@@ -690,11 +1086,13 @@ class _UserState {
     required this.avatarUrl,
     required this.passwordHash,
     required this.planTier,
-    required this.followingCount,
     required this.audioQuality,
     required this.sleepTimerMinutes,
+    required this.wifiOnlyDownload,
+    required this.normalizeVolume,
     required this.likedTrackIds,
     required this.downloadedTrackIds,
+    required this.followedArtistIds,
   });
 
   final String id;
@@ -702,13 +1100,15 @@ class _UserState {
   String handle;
   String displayName;
   String avatarUrl;
-  final String passwordHash;
+  String passwordHash;
   String planTier;
-  int followingCount;
   String audioQuality;
   int sleepTimerMinutes;
+  bool wifiOnlyDownload;
+  bool normalizeVolume;
   final Set<String> likedTrackIds;
   final Set<String> downloadedTrackIds;
+  final Set<String> followedArtistIds;
 }
 
 class _PlaylistState {
@@ -725,18 +1125,20 @@ class _PlaylistState {
     required this.isEditorial,
     required this.moodSlug,
     required this.trackIds,
+    this.isPublic = true,
   });
 
   final String id;
   final String ownerId;
   final String curatorName;
-  final String title;
-  final String description;
+  String title;
+  String description;
   final String coverUrl;
   final String badgeLabel;
   final String genreLabel;
   int displayTrackCount;
   final bool isEditorial;
   final String moodSlug;
+  bool isPublic;
   final List<String> trackIds;
 }

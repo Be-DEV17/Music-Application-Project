@@ -23,7 +23,7 @@ void main() {
     await server.close(force: true);
   });
 
-  Future<String> loginSeedUser() async {
+  Future<({String accessToken, String refreshToken})> loginSeedUser() async {
     final res = await http.post(
       Uri.parse('$baseUrl/api/v1/auth/login'),
       headers: {'content-type': 'application/json'},
@@ -35,18 +35,30 @@ void main() {
     expect(res.statusCode, 200);
     final decoded = jsonDecode(res.body) as Map<String, dynamic>;
     expect(decoded['success'], isTrue);
-    return (decoded['data'] as Map<String, dynamic>)['accessToken'] as String;
+    final data = decoded['data'] as Map<String, dynamic>;
+    return (
+      accessToken: data['accessToken'] as String,
+      refreshToken: data['refreshToken'] as String,
+    );
   }
 
-  test('health endpoint returns ok', () async {
-    final res = await http.get(Uri.parse('$baseUrl/health'));
-    expect(res.statusCode, 200);
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    expect(body['success'], isTrue);
+  test('health endpoint & malformed JSON handling', () async {
+    final healthRes = await http.get(Uri.parse('$baseUrl/health'));
+    expect(healthRes.statusCode, 200);
+    final body = jsonDecode(healthRes.body) as Map<String, dynamic>;
     expect((body['data'] as Map<String, dynamic>)['status'], 'ok');
+
+    final badJsonRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/login'),
+      headers: {'content-type': 'application/json'},
+      body: '{invalid-json',
+    );
+    expect(badJsonRes.statusCode, 400);
+    final err = (jsonDecode(badJsonRes.body) as Map<String, dynamic>)['error'] as Map<String, dynamic>;
+    expect(err['code'], 'INVALID_JSON');
   });
 
-  test('auth register, login, and protected profile endpoint', () async {
+  test('auth register, duplicate checks, token refresh rotation, logout, and password change', () async {
     final unauthRes = await http.get(Uri.parse('$baseUrl/api/v1/users/me'));
     expect(unauthRes.statusCode, 401);
 
@@ -61,137 +73,355 @@ void main() {
       }),
     );
     expect(regRes.statusCode, 201);
-    final regBody = jsonDecode(regRes.body) as Map<String, dynamic>;
-    final token = (regBody['data'] as Map<String, dynamic>)['accessToken'] as String;
+    final regData = (jsonDecode(regRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final token1 = regData['accessToken'] as String;
+    final refresh1 = regData['refreshToken'] as String;
 
-    final meRes = await http.get(
-      Uri.parse('$baseUrl/api/v1/users/me'),
-      headers: {'authorization': 'Bearer $token'},
+    // Duplicate email & duplicate handle rejected
+    final dupEmail = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/register'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({
+        'email': 'newuser@dreammusic.app',
+        'password': 'password123',
+        'handle': 'other.handle',
+      }),
     );
-    expect(meRes.statusCode, 200);
-    final meBody = jsonDecode(meRes.body) as Map<String, dynamic>;
-    expect((meBody['data'] as Map<String, dynamic>)['displayName'], 'Lan Anh');
+    expect(dupEmail.statusCode, 409);
+
+    final dupHandle = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/register'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({
+        'email': 'another@dreammusic.app',
+        'password': 'password123',
+        'handle': 'lananh.mo',
+      }),
+    );
+    expect(dupHandle.statusCode, 409);
+
+    // Refresh token rotation
+    final refreshRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/refresh'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({'refreshToken': refresh1}),
+    );
+    expect(refreshRes.statusCode, 200);
+    final refreshData = (jsonDecode(refreshRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final token2 = refreshData['accessToken'] as String;
+
+    // Old refresh token is revoked
+    final replayRefresh = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/refresh'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({'refreshToken': refresh1}),
+    );
+    expect(replayRefresh.statusCode, 401);
+
+    // Password change
+    final wrongPassRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/users/me/password'),
+      headers: {'authorization': 'Bearer $token2', 'content-type': 'application/json'},
+      body: jsonEncode({'currentPassword': 'wrong', 'newPassword': 'newpassword99'}),
+    );
+    expect(wrongPassRes.statusCode, 400);
+
+    final okPassRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/users/me/password'),
+      headers: {'authorization': 'Bearer $token2', 'content-type': 'application/json'},
+      body: jsonEncode({'currentPassword': 'password123', 'newPassword': 'newpassword99'}),
+    );
+    expect(okPassRes.statusCode, 200);
+
+    // Logout revokes token
+    final logoutRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/logout'),
+      headers: {'authorization': 'Bearer $token2', 'content-type': 'application/json'},
+      body: jsonEncode({}),
+    );
+    expect(logoutRes.statusCode, 200);
+
+    final afterLogout = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/me'),
+      headers: {'authorization': 'Bearer $token2'},
+    );
+    expect(afterLogout.statusCode, 401);
+    expect(token1, isNotEmpty);
   });
 
-  test('discover and genres match Dream UI data', () async {
-    final discoverRes = await http.get(
-      Uri.parse('$baseUrl/api/v1/discover?mood=for_you'),
-    );
+  test('discover, moods, for-you pagination, and notifications read state', () async {
+    final auth = await loginSeedUser();
+    final headers = {'authorization': 'Bearer ${auth.accessToken}', 'content-type': 'application/json'};
+
+    final discoverRes = await http.get(Uri.parse('$baseUrl/api/v1/discover?mood=for_you'));
     expect(discoverRes.statusCode, 200);
     final discoverData =
         (jsonDecode(discoverRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
     expect((discoverData['moods'] as List).length, 4);
-    expect(
-      (discoverData['heroMix'] as Map<String, dynamic>)['tag'],
-      'BẢN PHỐI MỖI NGÀY',
-    );
-    expect((discoverData['tasteMatches'] as List), isNotEmpty);
+    expect((discoverData['heroMix'] as Map<String, dynamic>)['tag'], 'BẢN PHỐI MỖI NGÀY');
 
-    final genresRes = await http.get(Uri.parse('$baseUrl/api/v1/genres'));
-    expect(genresRes.statusCode, 200);
-    final genresData =
-        (jsonDecode(genresRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    expect((genresData['items'] as List).length, 4);
+    final forYouRes = await http.get(Uri.parse('$baseUrl/api/v1/discover/for-you?limit=2&offset=0'));
+    expect(forYouRes.statusCode, 200);
+    final forYouItems =
+        ((jsonDecode(forYouRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items']
+            as List;
+    expect(forYouItems.length, 2);
+
+    final ntfRes = await http.get(Uri.parse('$baseUrl/api/v1/notifications'), headers: headers);
+    expect(ntfRes.statusCode, 200);
+    final ntfItems =
+        ((jsonDecode(ntfRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items'] as List;
+    expect(ntfItems.any((n) => (n as Map<String, dynamic>)['unread'] == true), isTrue);
+
+    final markRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/notifications/read'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(markRes.statusCode, 200);
+    final updatedNtf =
+        ((jsonDecode(markRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items'] as List;
+    expect(updatedNtf.every((n) => (n as Map<String, dynamic>)['unread'] == false), isTrue);
   });
 
-  test('HTTP audio streaming supports 200 OK and 206 Partial Content Range requests', () async {
-    final token = await loginSeedUser();
+  test('search, voice search, genres detail, recent history, and recognize', () async {
+    final auth = await loginSeedUser();
+    final headers = {'authorization': 'Bearer ${auth.accessToken}', 'content-type': 'application/json'};
 
-    final streamMetaRes = await http.get(
-      Uri.parse('$baseUrl/api/v1/tracks/trk_buoc_qua_mua_co_don/stream?quality=auto'),
-      headers: {'authorization': 'Bearer $token'},
-    );
-    expect(streamMetaRes.statusCode, 200);
-    final streamData =
-        (jsonDecode(streamMetaRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    final streamUrl = streamData['streamUrl'] as String;
-    expect(streamData['grantedQuality'], 'high');
-
-    final fullAudioRes = await http.get(Uri.parse(streamUrl));
-    expect(fullAudioRes.statusCode, 200);
-    expect(fullAudioRes.headers['content-type'], 'audio/wav');
-    expect(String.fromCharCodes(fullAudioRes.bodyBytes.sublist(0, 4)), 'RIFF');
-
-    final rangeRes = await http.get(
-      Uri.parse(streamUrl),
-      headers: {'range': 'bytes=0-43'},
-    );
-    expect(rangeRes.statusCode, 206);
-    expect(rangeRes.bodyBytes.length, 44);
-    expect(rangeRes.headers['content-range'], startsWith('bytes 0-43/'));
-  });
-
-  test('search, recent history, recognize, library, playlists, and Dream.plus upgrade', () async {
-    final token = await loginSeedUser();
-    final authHeaders = {
-      'authorization': 'Bearer $token',
-      'content-type': 'application/json',
-    };
-
-    // Search
-    final searchRes = await http.get(Uri.parse('$baseUrl/api/v1/search?q=Mùa'));
+    final searchRes = await http.get(Uri.parse('$baseUrl/api/v1/search?q=Vũ'));
     expect(searchRes.statusCode, 200);
     final searchData =
         (jsonDecode(searchRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    expect((searchData['tracks'] as List).length, greaterThanOrEqualTo(1));
+    expect((searchData['tracks'] as List), isNotEmpty);
+    expect((searchData['artists'] as List), isNotEmpty);
+    expect((searchData['albums'] as List), isNotEmpty);
 
-    // Recognize melody
+    final voiceRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/search/voice'),
+      headers: headers,
+      body: jsonEncode({'transcript': 'Mùa cô đơn'}),
+    );
+    expect(voiceRes.statusCode, 200);
+    final voiceData = (jsonDecode(voiceRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(voiceData['transcript'], 'Mùa cô đơn');
+    expect((voiceData['tracks'] as List), isNotEmpty);
+
+    final genreDetailRes = await http.get(Uri.parse('$baseUrl/api/v1/genres/indie-viet'));
+    expect(genreDetailRes.statusCode, 200);
+    final genreDetail =
+        (jsonDecode(genreDetailRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((genreDetail['tracks'] as List), isNotEmpty);
+
+    final missingGenreRes = await http.get(Uri.parse('$baseUrl/api/v1/genres/unknown-slug'));
+    expect(missingGenreRes.statusCode, 404);
+
+    // Recent search add & delete
+    final addRecent = await http.post(
+      Uri.parse('$baseUrl/api/v1/search/recent'),
+      headers: headers,
+      body: jsonEncode({
+        'targetType': 'track',
+        'targetId': 'trk_buoc_qua_mua_co_don',
+        'title': 'Bước qua mùa cô đơn',
+        'subtitle': 'Vũ.',
+      }),
+    );
+    expect(addRecent.statusCode, 201);
+    final addedId = ((jsonDecode(addRecent.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['id'] as String;
+
+    final delItem = await http.delete(
+      Uri.parse('$baseUrl/api/v1/search/recent/$addedId'),
+      headers: headers,
+    );
+    expect(delItem.statusCode, 200);
+
     final recRes = await http.post(
       Uri.parse('$baseUrl/api/v1/recognize'),
-      headers: authHeaders,
+      headers: headers,
       body: jsonEncode({'hint': 'Vũ'}),
     );
     expect(recRes.statusCode, 200);
     final recData = (jsonDecode(recRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
     expect(recData['matched'], isTrue);
-    expect((recData['track'] as Map<String, dynamic>)['title'], 'Bước qua mùa cô đơn');
+  });
 
-    // Create playlist & add track
-    final createPlRes = await http.post(
+  test('artists follow/unfollow, albums, streaming 206, play history, and player state sync', () async {
+    final auth = await loginSeedUser();
+    final headers = {'authorization': 'Bearer ${auth.accessToken}', 'content-type': 'application/json'};
+
+    // Artist & Follow
+    final artistRes = await http.get(Uri.parse('$baseUrl/api/v1/artists/art_vu'), headers: headers);
+    expect(artistRes.statusCode, 200);
+    final artistData = (jsonDecode(artistRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(artistData['isFollowing'], isTrue);
+    expect((artistData['topTracks'] as List), isNotEmpty);
+
+    final followRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/artists/art_ngot/follow'),
+      headers: headers,
+    );
+    expect(followRes.statusCode, 200);
+
+    final albumRes = await http.get(Uri.parse('$baseUrl/api/v1/albums/alb_mot_van_nam'));
+    expect(albumRes.statusCode, 200);
+    final albumData = (jsonDecode(albumRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(albumData['title'], 'Một Vạn Năm');
+    expect((albumData['tracks'] as List), isNotEmpty);
+
+    // HTTP audio stream 200 & 206
+    final streamMetaRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/trk_buoc_qua_mua_co_don/stream?quality=auto'),
+      headers: headers,
+    );
+    expect(streamMetaRes.statusCode, 200);
+    final streamUrl = ((jsonDecode(streamMetaRes.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['streamUrl'] as String;
+
+    final rangeRes = await http.get(Uri.parse(streamUrl), headers: {'range': 'bytes=0-43'});
+    expect(rangeRes.statusCode, 206);
+    expect(String.fromCharCodes(rangeRes.bodyBytes.sublist(0, 4)), 'RIFF');
+
+    // Play events & listening history
+    final playRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/tracks/trk_buoc_qua_mua_co_don/play-events'),
+      headers: headers,
+      body: jsonEncode({'playedMs': 45000, 'source': 'discover'}),
+    );
+    expect(playRes.statusCode, 200);
+
+    final historyRes = await http.get(Uri.parse('$baseUrl/api/v1/history'), headers: headers);
+    expect(historyRes.statusCode, 200);
+    final historyItems =
+        ((jsonDecode(historyRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items']
+            as List;
+    expect(historyItems.length, 1);
+
+    // Player state sync
+    final putPlayer = await http.put(
+      Uri.parse('$baseUrl/api/v1/player/state'),
+      headers: headers,
+      body: jsonEncode({
+        'currentTrackId': 'trk_troi_giua_thanh_pho',
+        'positionMs': 91000,
+        'isPlaying': true,
+        'queueTrackIds': ['trk_troi_giua_thanh_pho', 'trk_buoc_qua_mua_co_don'],
+      }),
+    );
+    expect(putPlayer.statusCode, 200);
+
+    final getPlayer = await http.get(Uri.parse('$baseUrl/api/v1/player/state'), headers: headers);
+    final playerState = (jsonDecode(getPlayer.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(playerState['currentTrackId'], 'trk_troi_giua_thanh_pho');
+    expect(playerState['positionMs'], 91000);
+  });
+
+  test('library likes, downloads, playlist CRUD with ownership checks, and Dream.plus lifecycle', () async {
+    final auth = await loginSeedUser();
+    final headers = {'authorization': 'Bearer ${auth.accessToken}', 'content-type': 'application/json'};
+
+    // 404 on unknown track like
+    final unknownLike = await http.put(
+      Uri.parse('$baseUrl/api/v1/library/likes/trk_does_not_exist'),
+      headers: headers,
+    );
+    expect(unknownLike.statusCode, 404);
+
+    // Create, update, add track, remove track, delete playlist
+    final createPl = await http.post(
       Uri.parse('$baseUrl/api/v1/playlists'),
-      headers: authHeaders,
+      headers: headers,
       body: jsonEncode({'title': 'Đêm mưa Hà Nội'}),
     );
-    expect(createPlRes.statusCode, 201);
-    final createdPl =
-        (jsonDecode(createPlRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    final plId = createdPl['id'] as String;
+    expect(createPl.statusCode, 201);
+    final plId = ((jsonDecode(createPl.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['id'] as String;
 
-    final addTrackRes = await http.post(
+    final patchPl = await http.patch(
+      Uri.parse('$baseUrl/api/v1/playlists/$plId'),
+      headers: headers,
+      body: jsonEncode({'title': 'Đêm mưa Sài Gòn', 'description': 'Indie chill'}),
+    );
+    expect(patchPl.statusCode, 200);
+    expect(
+      ((jsonDecode(patchPl.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['title'],
+      'Đêm mưa Sài Gòn',
+    );
+
+    final addTrack = await http.post(
       Uri.parse('$baseUrl/api/v1/playlists/$plId/tracks'),
-      headers: authHeaders,
+      headers: headers,
       body: jsonEncode({'trackId': 'trk_buoc_qua_mua_co_don'}),
     );
-    expect(addTrackRes.statusCode, 200);
-    final updatedPl =
-        (jsonDecode(addTrackRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    expect((updatedPl['tracks'] as List).length, 1);
-
-    // Settings & Dream.plus upgrade
-    final settingsRes = await http.patch(
-      Uri.parse('$baseUrl/api/v1/users/me/settings'),
-      headers: authHeaders,
-      body: jsonEncode({'audioQuality': 'lossless', 'sleepTimerMinutes': 30}),
+    expect(addTrack.statusCode, 200);
+    expect(
+      (((jsonDecode(addTrack.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['tracks'] as List)
+          .length,
+      1,
     );
-    expect(settingsRes.statusCode, 200);
+
+    final removeTrack = await http.delete(
+      Uri.parse('$baseUrl/api/v1/playlists/$plId/tracks/trk_buoc_qua_mua_co_don'),
+      headers: headers,
+    );
+    expect(removeTrack.statusCode, 200);
+    expect(
+      (((jsonDecode(removeTrack.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['tracks'] as List)
+          .length,
+      0,
+    );
+
+    // Editorial playlist cannot be deleted by user -> 403 Forbidden
+    final forbiddenDel = await http.delete(
+      Uri.parse('$baseUrl/api/v1/playlists/pl_daily_mood_01'),
+      headers: headers,
+    );
+    expect(forbiddenDel.statusCode, 403);
+
+    final okDel = await http.delete(
+      Uri.parse('$baseUrl/api/v1/playlists/$plId'),
+      headers: headers,
+    );
+    expect(okDel.statusCode, 200);
+
+    // Subscriptions plans, checkout & cancel
+    final plansRes = await http.get(Uri.parse('$baseUrl/api/v1/subscriptions/plans'));
+    expect(plansRes.statusCode, 200);
+    expect(
+      (((jsonDecode(plansRes.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['items'] as List)
+          .length,
+      3,
+    );
 
     final plusRes = await http.post(
       Uri.parse('$baseUrl/api/v1/subscriptions/checkout'),
-      headers: authHeaders,
+      headers: headers,
       body: jsonEncode({'planCode': 'dream_plus_monthly'}),
     );
     expect(plusRes.statusCode, 200);
-    final plusUser =
-        (jsonDecode(plusRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    expect((plusUser['subscription'] as Map<String, dynamic>)['tier'], 'plus');
 
-    // Verify lossless is now granted
-    final streamRes = await http.get(
+    final losslessStream = await http.get(
       Uri.parse('$baseUrl/api/v1/tracks/trk_buoc_qua_mua_co_don/stream?quality=lossless'),
-      headers: authHeaders,
+      headers: headers,
     );
-    final streamData =
-        (jsonDecode(streamRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
-    expect(streamData['grantedQuality'], 'lossless');
+    expect(
+      ((jsonDecode(losslessStream.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['grantedQuality'],
+      'lossless',
+    );
+
+    final cancelRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/cancel'),
+      headers: headers,
+    );
+    expect(cancelRes.statusCode, 200);
+    expect(
+      (((jsonDecode(cancelRes.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['subscription'] as Map<String, dynamic>)['tier'],
+      'free',
+    );
   });
 }

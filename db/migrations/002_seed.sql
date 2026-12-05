@@ -1,7 +1,7 @@
 -- Dream Music App - Seed Data (002_seed.sql)
 INSERT INTO users (id, email, handle, display_name, avatar_url, password_hash, plan_tier)
 VALUES
-  ('usr_minhanh', 'minhanh@dreammusic.app', 'minhanh.mo', 'Minh Anh', 'https://picsum.photos/seed/minhanh/200/200', 'sha256:demo_hash_minhanh', 'free'),
+  ('usr_minhanh', 'minhanh@dreammusic.app', 'minhanh.mo', 'Minh Anh', 'https://picsum.photos/seed/minhanh/200/200', 'sha256:7a317a255e7f1ad3cbaf24bc39baced759f7cef6829ee9e428dd6799152c6681', 'free'),
   ('usr_mo_curator', 'curator@dreammusic.app', 'mo.curator', 'mơ.', 'https://picsum.photos/seed/mocurator/200/200', 'sha256:demo_hash_curator', 'plus')
 ON CONFLICT (id) DO NOTHING;
 
@@ -142,3 +142,12 @@ INSERT INTO search_history (id, user_id, target_type, target_id, title, subtitle
   ('sh_1', 'usr_minhanh', 'playlist', 'pl_chieu_lo_dang', 'Một chiều lơ đãng', 'Playlist • mơ.', 'https://picsum.photos/seed/moonfield/400/400'),
   ('sh_2', 'usr_minhanh', 'playlist', 'pl_troi_giua_thanh_pho', 'Trôi giữa thành phố', 'Playlist • mơ.', 'https://picsum.photos/seed/raincar/400/400')
 ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO notifications (id, user_id, title, body, is_unread) VALUES
+  ('ntf_1', 'usr_minhanh', 'Bản phối mới hôm nay đã sẵn sàng', 'Bật mood. Chạm cảm xúc. — Tuyển tập Indie Việt dành riêng cho bạn.', TRUE),
+  ('ntf_2', 'usr_minhanh', 'Vũ. vừa phát hành phiên bản acoustic', 'Nghe ngay Bước qua mùa cô đơn trên Dream.', FALSE)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO player_states (user_id, current_track_id, position_ms, is_playing, queue_track_ids) VALUES
+  ('usr_minhanh', 'trk_buoc_qua_mua_co_don', 42000, TRUE, '["trk_buoc_qua_mua_co_don","trk_mot_chieu_lo_dang","trk_troi_giua_thanh_pho"]'::jsonb)
+ON CONFLICT (user_id) DO NOTHING;

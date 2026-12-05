@@ -1,22 +1,69 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
-/// Lightweight HMAC-SHA256 JWT token helper and password hashing service.
+class TokenClaims {
+  const TokenClaims({
+    required this.userId,
+    required this.email,
+    required this.tokenType,
+    required this.jti,
+  });
+
+  final String userId;
+  final String email;
+  final String tokenType;
+  final String jti;
+}
+
+/// HMAC-SHA256 JWT token helper with access/refresh token support and revocation.
 class JwtService {
   JwtService({required String secret}) : _secretBytes = utf8.encode(secret);
 
   final List<int> _secretBytes;
+  final Set<String> _revokedJtis = <String>{};
+  int _jtiSeq = 0;
 
   String signUserToken({
     required String userId,
     required String email,
-    Duration ttl = const Duration(days: 7),
+    Duration ttl = const Duration(hours: 2),
+  }) {
+    return _signToken(
+      userId: userId,
+      email: email,
+      tokenType: 'access',
+      ttl: ttl,
+    );
+  }
+
+  String signRefreshToken({
+    required String userId,
+    required String email,
+    Duration ttl = const Duration(days: 30),
+  }) {
+    return _signToken(
+      userId: userId,
+      email: email,
+      tokenType: 'refresh',
+      ttl: ttl,
+    );
+  }
+
+  String _signToken({
+    required String userId,
+    required String email,
+    required String tokenType,
+    required Duration ttl,
   }) {
     final header = _base64UrlEncodeJson({'alg': 'HS256', 'typ': 'JWT'});
-    final exp = DateTime.now().toUtc().add(ttl).millisecondsSinceEpoch ~/ 1000;
+    final now = DateTime.now().toUtc();
+    final exp = now.add(ttl).millisecondsSinceEpoch ~/ 1000;
+    final jti = '${now.microsecondsSinceEpoch}_${++_jtiSeq}';
     final payload = _base64UrlEncodeJson({
       'sub': userId,
       'email': email,
+      'type': tokenType,
+      'jti': jti,
       'exp': exp,
     });
     final signingInput = '$header.$payload';
@@ -25,6 +72,10 @@ class JwtService {
   }
 
   String? verifyAndExtractUserId(String token) {
+    return verifyToken(token, expectedType: 'access')?.userId;
+  }
+
+  TokenClaims? verifyToken(String token, {String expectedType = 'access'}) {
     final parts = token.split('.');
     if (parts.length != 3) return null;
 
@@ -39,9 +90,32 @@ class JwtService {
       final exp = payload['exp'] as int?;
       final now = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
       if (exp == null || exp < now) return null;
-      return payload['sub'] as String?;
+
+      final type = payload['type'] as String? ?? 'access';
+      if (type != expectedType) return null;
+
+      final jti = payload['jti'] as String? ?? '';
+      if (jti.isNotEmpty && _revokedJtis.contains(jti)) return null;
+
+      final sub = payload['sub'] as String?;
+      if (sub == null || sub.isEmpty) return null;
+
+      return TokenClaims(
+        userId: sub,
+        email: payload['email'] as String? ?? '',
+        tokenType: type,
+        jti: jti,
+      );
     } catch (_) {
       return null;
+    }
+  }
+
+  void revokeToken(String token) {
+    final claims = verifyToken(token, expectedType: 'access') ??
+        verifyToken(token, expectedType: 'refresh');
+    if (claims != null && claims.jti.isNotEmpty) {
+      _revokedJtis.add(claims.jti);
     }
   }
 

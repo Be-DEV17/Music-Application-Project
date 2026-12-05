@@ -10,9 +10,23 @@ class AuthRecord {
   final String passwordHash;
 }
 
+enum MutationStatus { ok, notFound, forbidden }
+
+class PlaylistMutationResult {
+  const PlaylistMutationResult({
+    required this.status,
+    this.playlist,
+  });
+
+  final MutationStatus status;
+  final PlaylistItem? playlist;
+}
+
 /// Data access contract implemented by both PostgreSQL and InMemory repositories.
 abstract class MusicRepository {
+  // --- Auth & Account ---
   Future<AuthRecord?> findAuthByEmail(String email);
+  Future<bool> isHandleTaken(String handle, {String? excludeUserId});
   Future<UserProfile> createUser({
     required String email,
     required String displayName,
@@ -26,18 +40,38 @@ abstract class MusicRepository {
     String? handle,
     String? avatarUrl,
   });
+  Future<bool> updateUserPassword({
+    required String userId,
+    required String currentPasswordHash,
+    required String newPasswordHash,
+  });
   Future<UserProfile?> updateUserSettings({
     required String userId,
     String? audioQuality,
     int? sleepTimerMinutes,
+    bool? wifiOnlyDownload,
+    bool? normalizeVolume,
   });
-  Future<UserProfile?> upgradeToPlus(String userId);
+  Future<UserProfile?> upgradeToPlus(String userId, {String planCode = 'dream_plus_monthly'});
+  Future<UserProfile?> cancelSubscription(String userId);
 
+  // --- Discover & Notifications ---
   Future<DiscoverPayload> getDiscover({
     required String userId,
     required String moodSlug,
   });
+  Future<List<PlaylistItem>> getTasteMatches({
+    required String userId,
+    String moodSlug = 'for_you',
+    int limit = 20,
+    int offset = 0,
+  });
+  Future<List<NotificationItem>> getNotifications(String userId);
+  Future<void> markNotificationsRead(String userId, {String? notificationId});
+
+  // --- Search, Genres & Audio Recognition ---
   Future<List<GenreItem>> getGenres();
+  Future<Map<String, dynamic>?> getGenreDetail(String userId, String slug);
   Future<Map<String, dynamic>> search({
     required String userId,
     required String query,
@@ -56,6 +90,7 @@ abstract class MusicRepository {
   Future<void> clearSearchHistory(String userId);
   Future<TrackItem?> recognizeAudioSample(String userId, {String? hint});
 
+  // --- Catalog, Streaming, History & Player Sync ---
   Future<TrackItem?> getTrack(String userId, String trackId);
   Future<List<LyricLine>> getTrackLyrics(String trackId);
   Future<void> recordPlayEvent({
@@ -64,27 +99,47 @@ abstract class MusicRepository {
     required int playedMs,
     required String source,
   });
+  Future<List<ListeningHistoryEntry>> getListeningHistory(String userId, {int limit = 20});
+  Future<ArtistItem?> getArtist(String userId, String artistId);
+  Future<bool> setArtistFollowed(String userId, String artistId, bool followed);
+  Future<AlbumItem?> getAlbum(String userId, String albumId);
+  Future<PlayerStateSnapshot> getPlayerState(String userId);
+  Future<PlayerStateSnapshot> savePlayerState(String userId, PlayerStateSnapshot state);
 
+  // --- Library & Playlists ---
   Future<LibraryOverview> getLibrary({
     required String userId,
     String filterType = 'all',
     String sort = 'recent',
   });
   Future<List<TrackItem>> getLikedTracks(String userId);
-  Future<void> setTrackLiked(String userId, String trackId, bool liked);
+  Future<bool> setTrackLiked(String userId, String trackId, bool liked);
   Future<List<TrackItem>> getDownloadedTracks(String userId);
-  Future<void> setTrackDownloaded(String userId, String trackId, bool downloaded);
+  Future<bool> setTrackDownloaded(String userId, String trackId, bool downloaded);
 
   Future<PlaylistItem?> getPlaylist(String userId, String playlistId);
   Future<PlaylistItem> createPlaylist({
     required String userId,
     required String title,
     String description = '',
+    bool isPublic = true,
   });
-  Future<PlaylistItem?> addTrackToPlaylist({
+  Future<PlaylistMutationResult> updatePlaylist({
+    required String userId,
+    required String playlistId,
+    String? title,
+    String? description,
+    bool? isPublic,
+  });
+  Future<PlaylistMutationResult> addTrackToPlaylist({
     required String userId,
     required String playlistId,
     required String trackId,
   });
-  Future<bool> deletePlaylist(String userId, String playlistId);
+  Future<PlaylistMutationResult> removeTrackFromPlaylist({
+    required String userId,
+    required String playlistId,
+    required String trackId,
+  });
+  Future<MutationStatus> deletePlaylist(String userId, String playlistId);
 }

@@ -12,6 +12,8 @@ class UserProfile {
     required this.followingCount,
     required this.audioQuality,
     required this.sleepTimerMinutes,
+    this.wifiOnlyDownload = true,
+    this.normalizeVolume = true,
   });
 
   final String id;
@@ -25,6 +27,8 @@ class UserProfile {
   final int followingCount;
   final String audioQuality;
   final int sleepTimerMinutes;
+  final bool wifiOnlyDownload;
+  final bool normalizeVolume;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -47,6 +51,8 @@ class UserProfile {
           'audioQuality': audioQuality,
           'sleepTimerMinutes': sleepTimerMinutes,
           'sleepTimerActive': sleepTimerMinutes > 0,
+          'wifiOnlyDownload': wifiOnlyDownload,
+          'normalizeVolume': normalizeVolume,
         },
       };
 }
@@ -119,12 +125,14 @@ class TrackItem {
     required this.isLiked,
     required this.isDownloaded,
     required this.lyrics,
+    this.albumId = '',
   });
 
   final String id;
   final String title;
   final String artistId;
   final String artistName;
+  final String albumId;
   final String albumTitle;
   final int durationMs;
   final String coverUrl;
@@ -145,6 +153,7 @@ class TrackItem {
         title: title,
         artistId: artistId,
         artistName: artistName,
+        albumId: albumId,
         albumTitle: albumTitle,
         durationMs: durationMs,
         coverUrl: coverUrl,
@@ -161,6 +170,7 @@ class TrackItem {
         'title': title,
         'artistId': artistId,
         'artistName': artistName,
+        'albumId': albumId,
         'albumTitle': albumTitle,
         'durationMs': durationMs,
         'coverUrl': coverUrl,
@@ -169,6 +179,72 @@ class TrackItem {
         'playCount': playCount,
         'isLiked': isLiked,
         'isDownloaded': isDownloaded,
+      };
+}
+
+class ArtistItem {
+  const ArtistItem({
+    required this.id,
+    required this.name,
+    required this.slug,
+    required this.avatarUrl,
+    required this.verified,
+    this.isFollowing = false,
+    this.topTracks = const [],
+    this.albums = const [],
+  });
+
+  final String id;
+  final String name;
+  final String slug;
+  final String avatarUrl;
+  final bool verified;
+  final bool isFollowing;
+  final List<TrackItem> topTracks;
+  final List<AlbumItem> albums;
+
+  Map<String, dynamic> toJson({bool includeDetails = false}) => {
+        'id': id,
+        'name': name,
+        'slug': slug,
+        'avatarUrl': avatarUrl,
+        'verified': verified,
+        'isFollowing': isFollowing,
+        if (includeDetails) 'topTracks': topTracks.map((t) => t.toJson()).toList(),
+        if (includeDetails) 'albums': albums.map((a) => a.toJson()).toList(),
+      };
+}
+
+class AlbumItem {
+  const AlbumItem({
+    required this.id,
+    required this.artistId,
+    required this.artistName,
+    required this.title,
+    required this.coverUrl,
+    required this.releaseDate,
+    required this.albumType,
+    this.tracks = const [],
+  });
+
+  final String id;
+  final String artistId;
+  final String artistName;
+  final String title;
+  final String coverUrl;
+  final String releaseDate;
+  final String albumType;
+  final List<TrackItem> tracks;
+
+  Map<String, dynamic> toJson({bool includeTracks = false}) => {
+        'id': id,
+        'artistId': artistId,
+        'artistName': artistName,
+        'title': title,
+        'coverUrl': coverUrl,
+        'releaseDate': releaseDate,
+        'albumType': albumType,
+        if (includeTracks) 'tracks': tracks.map((t) => t.toJson()).toList(),
       };
 }
 
@@ -186,6 +262,7 @@ class PlaylistItem {
     required this.isEditorial,
     required this.isDownloaded,
     required this.moodSlug,
+    this.isPublic = true,
     this.tracks = const [],
   });
 
@@ -201,6 +278,7 @@ class PlaylistItem {
   final bool isEditorial;
   final bool isDownloaded;
   final String moodSlug;
+  final bool isPublic;
   final List<TrackItem> tracks;
 
   Map<String, dynamic> toJson({bool includeTracks = false}) => {
@@ -216,6 +294,7 @@ class PlaylistItem {
         'isEditorial': isEditorial,
         'isDownloaded': isDownloaded,
         'moodSlug': moodSlug,
+        'isPublic': isPublic,
         if (includeTracks) 'tracks': tracks.map((t) => t.toJson()).toList(),
       };
 }
@@ -244,6 +323,80 @@ class SearchHistoryItem {
         'title': title,
         'subtitle': subtitle,
         'coverUrl': coverUrl,
+      };
+}
+
+class NotificationItem {
+  const NotificationItem({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.unread,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String title;
+  final String body;
+  final bool unread;
+  final String createdAt;
+
+  NotificationItem copyWith({bool? unread}) => NotificationItem(
+        id: id,
+        title: title,
+        body: body,
+        unread: unread ?? this.unread,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'body': body,
+        'unread': unread,
+        'createdAt': createdAt,
+      };
+}
+
+class PlayerStateSnapshot {
+  const PlayerStateSnapshot({
+    required this.currentTrackId,
+    required this.positionMs,
+    required this.isPlaying,
+    required this.queueTrackIds,
+  });
+
+  final String? currentTrackId;
+  final int positionMs;
+  final bool isPlaying;
+  final List<String> queueTrackIds;
+
+  Map<String, dynamic> toJson() => {
+        'currentTrackId': currentTrackId,
+        'positionMs': positionMs,
+        'isPlaying': isPlaying,
+        'queueTrackIds': queueTrackIds,
+      };
+}
+
+class ListeningHistoryEntry {
+  const ListeningHistoryEntry({
+    required this.track,
+    required this.playedMs,
+    required this.source,
+    required this.playedAt,
+  });
+
+  final TrackItem track;
+  final int playedMs;
+  final String source;
+  final String playedAt;
+
+  Map<String, dynamic> toJson() => {
+        'track': track.toJson(),
+        'playedMs': playedMs,
+        'source': source,
+        'playedAt': playedAt,
       };
 }
 
@@ -283,6 +436,8 @@ class LibraryOverview {
     required this.playlists,
     required this.likedTracks,
     required this.downloadedTracks,
+    this.followedArtists = const [],
+    this.albums = const [],
   });
 
   final int likedCount;
@@ -290,6 +445,8 @@ class LibraryOverview {
   final List<PlaylistItem> playlists;
   final List<TrackItem> likedTracks;
   final List<TrackItem> downloadedTracks;
+  final List<ArtistItem> followedArtists;
+  final List<AlbumItem> albums;
 
   Map<String, dynamic> toJson() => {
         'likedCount': likedCount,
@@ -297,5 +454,7 @@ class LibraryOverview {
         'playlists': playlists.map((p) => p.toJson()).toList(),
         'likedTracks': likedTracks.map((t) => t.toJson()).toList(),
         'downloadedTracks': downloadedTracks.map((t) => t.toJson()).toList(),
+        'artists': followedArtists.map((a) => a.toJson()).toList(),
+        'albums': albums.map((a) => a.toJson()).toList(),
       };
 }
