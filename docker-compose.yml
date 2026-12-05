@@ -33,6 +33,7 @@ services:
       DATABASE_URL: "postgres://dream:dream_secret_password@postgres:5432/dream_music?sslmode=disable"
       JWT_SECRET: "dream_dev_jwt_secret_2026"
       STORAGE_DIR: "/app/storage/audio"
+      JAMENDO_CLIENT_ID: "148ac184"
     ports:
       - "8080:8080"
     volumes:
