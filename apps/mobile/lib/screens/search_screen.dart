@@ -16,6 +16,25 @@ class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _textController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _syncControllerText();
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncControllerText();
+  }
+
+  void _syncControllerText() {
+    final q = widget.controller.searchQuery;
+    if (q.isEmpty && _textController.text.isNotEmpty) {
+      _textController.clear();
+    }
+  }
+
+  @override
   void dispose() {
     _textController.dispose();
     super.dispose();
@@ -67,25 +86,28 @@ class _SearchScreenState extends State<SearchScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Tìm kiếm',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -1.0,
-                        color: DreamColors.ink,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Tìm kiếm',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -1.0,
+                          color: DreamColors.ink,
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Tìm giai điệu dành cho bạn.',
-                      style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
-                    ),
-                  ],
+                      SizedBox(height: 2),
+                      Text(
+                        'Tìm giai điệu dành cho bạn.',
+                        style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
+                      ),
+                    ],
+                  ),
                 ),
+                SizedBox(width: 10),
                 Padding(
                   padding: EdgeInsets.only(top: 6),
                   child: Text(
@@ -126,6 +148,16 @@ class _SearchScreenState extends State<SearchScreen> {
                     icon: const Icon(Icons.mic_none_rounded, color: DreamColors.ink),
                     onPressed: _openRecognizeDialog,
                   ),
+                  if (hasQuery)
+                    IconButton(
+                      key: const Key('search_clear_btn'),
+                      tooltip: 'Xóa tìm kiếm',
+                      icon: const Icon(Icons.close_rounded, color: DreamColors.muted),
+                      onPressed: () {
+                        _textController.clear();
+                        c.updateSearch('');
+                      },
+                    ),
                 ],
               ),
             ),

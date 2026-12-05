@@ -258,6 +258,11 @@ class DreamAppController extends ChangeNotifier {
     final prevIndex = currentTabIndex;
     currentTabIndex = index;
     if (index != prevIndex) {
+      if (prevIndex == 1 || index == 1) {
+        searchQuery = '';
+        searchTracks = const [];
+        searchPlaylists = const [];
+      }
       for (var i = 0; i < tabRefreshEpochs.length; i++) {
         tabRefreshEpochs[i]++;
       }

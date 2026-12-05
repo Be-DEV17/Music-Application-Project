@@ -485,6 +485,23 @@ void main() {
     }
     expect(find.byKey(Key('uploaded_track_${uploaded.id}')), findsOneWidget);
 
+    // 4b. Search tab regression: typing query -> switch away -> return restores initial Search UI
+    await tester.tap(find.text('Tìm kiếm').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search_input_field')), 'bài hát');
+    await tester.pumpAndSettle();
+    expect(find.text('Kết quả tìm kiếm'), findsOneWidget);
+    await tester.tap(find.text('Thư viện').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tìm kiếm').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Tìm kiếm gần đây'), findsOneWidget);
+    expect(find.text('Kết quả tìm kiếm'), findsNothing);
+    expect(controller.searchQuery, isEmpty);
+
+    await tester.tap(find.text('Thư viện').last);
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byKey(const Key('create_playlist_btn')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('create_playlist_input')), 'Đêm mưa Sài Gòn');
