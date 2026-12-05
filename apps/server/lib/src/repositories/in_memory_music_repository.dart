@@ -3,13 +3,15 @@ import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import 'music_repository.dart';
 
-/// Seeded in-memory implementation matching `db/migrations/002_seed.sql`.
+/// Clean in-memory repository with zero sample/mock tracks.
+/// Only keeps reference moods/genres and demo account; tracks come from real user uploads.
 class InMemoryMusicRepository implements MusicRepository {
   InMemoryMusicRepository() {
     _seed();
   }
 
   final Map<String, _UserState> _users = {};
+  final Map<String, _SessionState> _sessions = {};
   final List<MoodChip> _moods = [];
   final List<GenreItem> _genres = [];
   final Map<String, ArtistItem> _artists = {};
@@ -36,9 +38,9 @@ class InMemoryMusicRepository implements MusicRepository {
       sleepTimerMinutes: 0,
       wifiOnlyDownload: true,
       normalizeVolume: true,
-      likedTrackIds: {'trk_buoc_qua_mua_co_don', 'trk_mot_chieu_lo_dang'},
-      downloadedTrackIds: {'trk_buoc_qua_mua_co_don', 'trk_troi_giua_thanh_pho'},
-      followedArtistIds: {'art_vu', 'art_mo'},
+      likedTrackIds: <String>{},
+      downloadedTrackIds: <String>{},
+      followedArtistIds: <String>{},
     );
 
     _moods.addAll(const [
@@ -79,295 +81,24 @@ class InMemoryMusicRepository implements MusicRepository {
       ),
     ]);
 
-    _artists['art_vu'] = const ArtistItem(
-      id: 'art_vu',
-      name: 'Vũ.',
-      slug: 'vu',
-      avatarUrl: 'https://picsum.photos/seed/artvu/200/200',
-      verified: true,
-    );
-    _artists['art_mo'] = const ArtistItem(
-      id: 'art_mo',
-      name: 'mơ.',
-      slug: 'mo',
-      avatarUrl: 'https://picsum.photos/seed/artmo/200/200',
-      verified: true,
-    );
-    _artists['art_thinhsuy'] = const ArtistItem(
-      id: 'art_thinhsuy',
-      name: 'Thịnh Suy',
-      slug: 'thinh-suy',
-      avatarUrl: 'https://picsum.photos/seed/thinhsuy/200/200',
-      verified: true,
-    );
-    _artists['art_ngot'] = const ArtistItem(
-      id: 'art_ngot',
-      name: 'Ngọt',
-      slug: 'ngot',
-      avatarUrl: 'https://picsum.photos/seed/ngot/200/200',
-      verified: true,
-    );
-    _artists['art_tlinh'] = const ArtistItem(
-      id: 'art_tlinh',
-      name: 'tlinh',
-      slug: 'tlinh',
-      avatarUrl: 'https://picsum.photos/seed/tlinh/200/200',
-      verified: true,
-    );
-
-    _albums['alb_mot_van_nam'] = const AlbumItem(
-      id: 'alb_mot_van_nam',
-      artistId: 'art_vu',
-      artistName: 'Vũ.',
-      title: 'Một Vạn Năm',
-      coverUrl: 'https://picsum.photos/seed/motvannam/400/400',
-      releaseDate: '2022-09-14',
-      albumType: 'album',
-    );
-    _albums['alb_mo_late_night'] = const AlbumItem(
-      id: 'alb_mo_late_night',
-      artistId: 'art_mo',
-      artistName: 'mơ.',
-      title: 'Trôi Giữa Thành Phố',
-      coverUrl: 'https://picsum.photos/seed/latenight/400/400',
-      releaseDate: '2025-11-01',
-      albumType: 'ep',
-    );
-    _albums['alb_thinh_suy'] = const AlbumItem(
-      id: 'alb_thinh_suy',
-      artistId: 'art_thinhsuy',
-      artistName: 'Thịnh Suy',
-      title: 'Một Đêm Say',
-      coverUrl: 'https://picsum.photos/seed/motdemsay/400/400',
-      releaseDate: '2020-05-10',
-      albumType: 'single',
-    );
-
-    _tracks['trk_buoc_qua_mua_co_don'] = const TrackItem(
-      id: 'trk_buoc_qua_mua_co_don',
-      title: 'Bước qua mùa cô đơn',
-      artistId: 'art_vu',
-      artistName: 'Vũ.',
-      albumId: 'alb_mot_van_nam',
-      albumTitle: 'Một Vạn Năm',
-      durationMs: 278000,
-      coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
-      genreSlug: 'indie-viet',
-      moodTags: ['for_you', 'relax'],
-      playCount: 1842900,
-      isLiked: false,
-      isDownloaded: false,
-      lyrics: [
-        LyricLine(timeMs: 0, line: 'Mùa thu đi qua phố vắng...'),
-        LyricLine(timeMs: 4000, line: 'Cơn gió nhẹ lay hàng cây'),
-        LyricLine(timeMs: 8000, line: 'Bước qua mùa cô đơn cùng giai điệu quen'),
-      ],
-    );
-
-    _tracks['trk_mot_chieu_lo_dang'] = const TrackItem(
-      id: 'trk_mot_chieu_lo_dang',
-      title: 'Một chiều lơ đãng',
-      artistId: 'art_mo',
-      artistName: 'mơ.',
-      albumId: 'alb_mo_late_night',
-      albumTitle: 'Trôi Giữa Thành Phố',
-      durationMs: 214000,
-      coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
-      genreSlug: 'indie-viet',
-      moodTags: ['for_you', 'relax', 'focus'],
-      playCount: 920400,
-      isLiked: false,
-      isDownloaded: false,
-      lyrics: [
-        LyricLine(timeMs: 0, line: 'Chiều buông chậm trên mái phố'),
-        LyricLine(timeMs: 4500, line: 'Một chút indie, một trời tự do'),
-      ],
-    );
-
-    _tracks['trk_troi_giua_thanh_pho'] = const TrackItem(
-      id: 'trk_troi_giua_thanh_pho',
-      title: 'Trôi giữa thành phố',
-      artistId: 'art_mo',
-      artistName: 'mơ.',
-      albumId: 'alb_mo_late_night',
-      albumTitle: 'Trôi Giữa Thành Phố',
-      durationMs: 236000,
-      coverUrl: 'https://picsum.photos/seed/raincar/400/400',
-      genreSlug: 'rnb-soul',
-      moodTags: ['for_you', 'relax'],
-      playCount: 785120,
-      isLiked: false,
-      isDownloaded: false,
-      lyrics: [
-        LyricLine(timeMs: 0, line: 'Ánh đèn vàng sau kính mưa'),
-        LyricLine(timeMs: 4500, line: 'Nhịp R&B êm ái trôi qua đêm dài'),
-      ],
-    );
-
-    _tracks['trk_mot_dem_say'] = const TrackItem(
-      id: 'trk_mot_dem_say',
-      title: 'Một đêm say',
-      artistId: 'art_thinhsuy',
-      artistName: 'Thịnh Suy',
-      albumId: 'alb_thinh_suy',
-      albumTitle: 'Một Đêm Say',
-      durationMs: 252000,
-      coverUrl: 'https://picsum.photos/seed/motdemsay/400/400',
-      genreSlug: 'v-pop',
-      moodTags: ['for_you', 'energy'],
-      playCount: 2410000,
-      isLiked: false,
-      isDownloaded: false,
-      lyrics: [
-        LyricLine(timeMs: 0, line: 'Khi đôi môi em còn đỏ mọng...'),
-      ],
-    );
-
-    _tracks['trk_nhung_ngay_diu_dang'] = const TrackItem(
-      id: 'trk_nhung_ngay_diu_dang',
-      title: 'Những ngày dịu dàng',
-      artistId: 'art_mo',
-      artistName: 'mơ.',
-      albumId: 'alb_mo_late_night',
-      albumTitle: 'Trôi Giữa Thành Phố',
-      durationMs: 198000,
-      coverUrl: 'https://picsum.photos/seed/purplehoodie/400/400',
-      genreSlug: 'chill-lofi',
-      moodTags: ['focus', 'relax'],
-      playCount: 540200,
-      isLiked: false,
-      isDownloaded: false,
-      lyrics: [
-        LyricLine(timeMs: 0, line: 'Thả lỏng một chút cùng nhịp lo-fi'),
-      ],
-    );
-
-    _playlists['pl_daily_mood_01'] = _PlaylistState(
-      id: 'pl_daily_mood_01',
-      ownerId: 'usr_mo_curator',
-      curatorName: 'mơ.',
-      title: 'Bật mood. Chạm cảm xúc.',
-      description: 'Một chút indie, một trời tự do.',
-      coverUrl: 'https://picsum.photos/seed/purplehoodie/600/400',
-      badgeLabel: 'BẢN PHỐI MỖI NGÀY',
-      genreLabel: 'Indie Việt',
-      displayTrackCount: 30,
-      isEditorial: true,
-      moodSlug: 'for_you',
-      trackIds: [
-        'trk_buoc_qua_mua_co_don',
-        'trk_mot_chieu_lo_dang',
-        'trk_troi_giua_thanh_pho',
-        'trk_mot_dem_say',
-      ],
-    );
-
-    _playlists['pl_chieu_lo_dang'] = _PlaylistState(
-      id: 'pl_chieu_lo_dang',
-      ownerId: 'usr_minhanh',
-      curatorName: 'mơ.',
-      title: 'Một chiều lơ đãng',
-      description: 'Những bản indie nhẹ nhàng cho buổi chiều thư thả.',
-      coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
-      badgeLabel: 'INDIE VIỆT',
-      genreLabel: 'Indie Việt',
-      displayTrackCount: 24,
-      isEditorial: true,
-      moodSlug: 'for_you',
-      trackIds: ['trk_buoc_qua_mua_co_don', 'trk_mot_chieu_lo_dang'],
-    );
-
-    _playlists['pl_troi_giua_thanh_pho'] = _PlaylistState(
-      id: 'pl_troi_giua_thanh_pho',
-      ownerId: 'usr_minhanh',
-      curatorName: 'mơ.',
-      title: 'Trôi giữa thành phố',
-      description: 'R&B & Soul êm ái cho những chuyến xe đêm.',
-      coverUrl: 'https://picsum.photos/seed/raincar/400/400',
-      badgeLabel: 'LATE NIGHT',
-      genreLabel: 'R&B, Soul',
-      displayTrackCount: 32,
-      isEditorial: true,
-      moodSlug: 'relax',
-      trackIds: ['trk_troi_giua_thanh_pho', 'trk_nhung_ngay_diu_dang'],
-    );
-
-    _playlists['pl_nhung_ngay_diu_dang'] = _PlaylistState(
-      id: 'pl_nhung_ngay_diu_dang',
-      ownerId: 'usr_minhanh',
-      curatorName: 'Của bạn',
-      title: 'Những ngày dịu dàng',
-      description: 'Playlist cá nhân cho những ngày chậm lại.',
-      coverUrl: 'https://picsum.photos/seed/purplehoodie/400/400',
-      badgeLabel: '',
-      genreLabel: 'Chill / Lo-fi',
-      displayTrackCount: 18,
-      isEditorial: false,
-      moodSlug: 'focus',
-      trackIds: ['trk_nhung_ngay_diu_dang', 'trk_mot_chieu_lo_dang'],
-    );
-
-    _playlists['pl_di_qua_thanh_xuan'] = _PlaylistState(
-      id: 'pl_di_qua_thanh_xuan',
-      ownerId: 'usr_minhanh',
-      curatorName: 'Của bạn',
-      title: 'Đi qua thanh xuân',
-      description: 'Ký ức thanh xuân qua từng giai điệu.',
-      coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
-      badgeLabel: '',
-      genreLabel: 'V-Pop',
-      displayTrackCount: 42,
-      isEditorial: false,
-      moodSlug: 'energy',
-      trackIds: ['trk_mot_dem_say', 'trk_buoc_qua_mua_co_don'],
-    );
-
-    _searchHistory['usr_minhanh'] = [
-      const SearchHistoryItem(
-        id: 'sh_1',
-        targetType: 'playlist',
-        targetId: 'pl_chieu_lo_dang',
-        title: 'Một chiều lơ đãng',
-        subtitle: 'Playlist • mơ.',
-        coverUrl: 'https://picsum.photos/seed/moonfield/400/400',
-      ),
-      const SearchHistoryItem(
-        id: 'sh_2',
-        targetType: 'playlist',
-        targetId: 'pl_troi_giua_thanh_pho',
-        title: 'Trôi giữa thành phố',
-        subtitle: 'Playlist • mơ.',
-        coverUrl: 'https://picsum.photos/seed/raincar/400/400',
-      ),
-    ];
-
     _notifications['usr_minhanh'] = [
       const NotificationItem(
-        id: 'ntf_1',
-        title: 'Bản phối mới hôm nay đã sẵn sàng',
-        body: 'Bật mood. Chạm cảm xúc. — Tuyển tập Indie Việt dành riêng cho bạn.',
+        id: 'ntf_welcome',
+        title: 'Chào mừng đến với Dream',
+        body: 'Hãy tải lên bài hát đầu tiên của bạn để bắt đầu nghe nhạc.',
         unread: true,
         createdAt: '2026-12-05T07:00:00Z',
       ),
-      const NotificationItem(
-        id: 'ntf_2',
-        title: 'Vũ. vừa phát hành phiên bản acoustic',
-        body: 'Nghe ngay Bước qua mùa cô đơn trên Dream.',
-        unread: false,
-        createdAt: '2026-12-04T18:30:00Z',
-      ),
     ];
-
-    _playerStates['usr_minhanh'] = const PlayerStateSnapshot(
-      currentTrackId: 'trk_buoc_qua_mua_co_don',
-      positionMs: 42000,
-      isPlaying: true,
-      queueTrackIds: ['trk_buoc_qua_mua_co_don', 'trk_mot_chieu_lo_dang', 'trk_troi_giua_thanh_pho'],
-    );
   }
 
-  TrackItem _hydrateTrack(String userId, TrackItem track) {
-    final user = _users[userId];
+  bool _canViewTrack(String? userId, TrackItem track) {
+    return track.visibility == 'public' ||
+        (userId != null && track.ownerUserId == userId);
+  }
+
+  TrackItem _hydrateTrack(String? userId, TrackItem track) {
+    final user = userId == null ? null : _users[userId];
     return track.copyWith(
       isLiked: user?.likedTrackIds.contains(track.id) ?? false,
       isDownloaded: user?.downloadedTrackIds.contains(track.id) ?? false,
@@ -379,7 +110,7 @@ class InMemoryMusicRepository implements MusicRepository {
     final following = user?.followedArtistIds.contains(artist.id) ?? false;
     final topTracks = includeDetails
         ? _tracks.values
-            .where((t) => t.artistId == artist.id)
+            .where((t) => t.artistId == artist.id && _canViewTrack(userId, t))
             .map((t) => _hydrateTrack(userId, t))
             .toList()
         : const <TrackItem>[];
@@ -400,11 +131,16 @@ class InMemoryMusicRepository implements MusicRepository {
 
   PlaylistItem _hydratePlaylist(String userId, _PlaylistState state, {bool withTracks = false}) {
     final user = _users[userId];
+    final visibleTrackIds = state.trackIds.where((id) {
+      final t = _tracks[id];
+      return t != null && _canViewTrack(userId, t);
+    }).toList();
+
     final downloaded = user != null &&
-        state.trackIds.isNotEmpty &&
-        state.trackIds.any((tid) => user.downloadedTrackIds.contains(tid));
+        visibleTrackIds.isNotEmpty &&
+        visibleTrackIds.any((tid) => user.downloadedTrackIds.contains(tid));
     final hydratedTracks = withTracks
-        ? state.trackIds
+        ? visibleTrackIds
             .map((id) => _tracks[id])
             .whereType<TrackItem>()
             .map((t) => _hydrateTrack(userId, t))
@@ -420,7 +156,7 @@ class InMemoryMusicRepository implements MusicRepository {
       coverUrl: state.coverUrl,
       badgeLabel: state.badgeLabel,
       genreLabel: state.genreLabel,
-      trackCount: state.displayTrackCount > 0 ? state.displayTrackCount : state.trackIds.length,
+      trackCount: visibleTrackIds.length,
       isEditorial: state.isEditorial,
       isDownloaded: downloaded,
       moodSlug: state.moodSlug,
@@ -497,7 +233,7 @@ class InMemoryMusicRepository implements MusicRepository {
       NotificationItem(
         id: 'ntf_welcome_$id',
         title: 'Chào mừng đến với Dream',
-        body: 'Khám phá những giai điệu hợp gu của bạn ngay hôm nay.',
+        body: 'Hãy tải lên file nhạc của riêng bạn để bắt đầu trải nghiệm.',
         unread: true,
         createdAt: DateTime.now().toUtc().toIso8601String(),
       ),
@@ -578,6 +314,56 @@ class InMemoryMusicRepository implements MusicRepository {
     if (u == null) return null;
     u.planTier = 'free';
     return _buildUserProfile(u);
+  }
+
+  @override
+  Future<UserSessionItem> createUserSession({
+    required String userId,
+    required String refreshTokenHash,
+    String deviceLabel = 'Dream Client',
+    required DateTime expiresAt,
+  }) async {
+    final id = 'ses_${++_idSeq}';
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final state = _SessionState(
+      id: id,
+      userId: userId,
+      refreshTokenHash: refreshTokenHash,
+      deviceLabel: deviceLabel,
+      revoked: false,
+      expiresAt: expiresAt.toUtc(),
+      createdAt: nowIso,
+    );
+    _sessions[refreshTokenHash] = state;
+    return state.toItem();
+  }
+
+  @override
+  Future<bool> isUserSessionActive(String refreshTokenHash) async {
+    final s = _sessions[refreshTokenHash];
+    if (s == null || s.revoked) return false;
+    return DateTime.now().toUtc().isBefore(s.expiresAt);
+  }
+
+  @override
+  Future<void> revokeUserSessionByHash(String refreshTokenHash) async {
+    final s = _sessions[refreshTokenHash];
+    if (s != null) s.revoked = true;
+  }
+
+  @override
+  Future<void> revokeAllUserSessions(String userId) async {
+    for (final s in _sessions.values) {
+      if (s.userId == userId) s.revoked = true;
+    }
+  }
+
+  @override
+  Future<List<UserSessionItem>> listUserSessions(String userId) async {
+    return _sessions.values
+        .where((s) => s.userId == userId && !s.revoked)
+        .map((s) => s.toItem())
+        .toList();
   }
 
   @override
@@ -675,16 +461,16 @@ class InMemoryMusicRepository implements MusicRepository {
         .map((m) => MoodChip(id: m.id, slug: m.slug, label: m.label, active: m.slug == moodSlug))
         .toList();
 
-    final hero = _hydratePlaylist(userId, _playlists['pl_daily_mood_01']!, withTracks: true);
     final matches = await getTasteMatches(userId: userId, moodSlug: moodSlug);
     final featuredTracks = _tracks.values
+        .where((t) => _canViewTrack(userId, t))
         .where((t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug))
         .map((t) => _hydrateTrack(userId, t))
         .toList();
 
     return DiscoverPayload(
       moods: moods,
-      heroMix: hero,
+      heroMix: matches.isNotEmpty ? matches.first : null,
       tasteMatches: matches,
       featuredTracks: featuredTracks,
     );
@@ -698,8 +484,8 @@ class InMemoryMusicRepository implements MusicRepository {
     int offset = 0,
   }) async {
     final filtered = _playlists.values
-        .where((p) => p.id != 'pl_daily_mood_01')
-        .where((p) => moodSlug == 'for_you' || p.moodSlug == moodSlug || p.isEditorial)
+        .where((p) => p.isPublic || p.ownerId == userId)
+        .where((p) => moodSlug == 'for_you' || p.moodSlug == moodSlug)
         .map((p) => _hydratePlaylist(userId, p))
         .toList();
     if (offset >= filtered.length) return const [];
@@ -738,17 +524,18 @@ class InMemoryMusicRepository implements MusicRepository {
     if (genre == null) return null;
 
     final tracks = _tracks.values
-        .where((t) => t.genreSlug == slug)
+        .where((t) => _canViewTrack(userId, t) && t.genreSlug == slug)
         .map((t) => _hydrateTrack(userId, t))
         .toList();
     final playlists = _playlists.values
+        .where((p) => p.isPublic || p.ownerId == userId)
         .where((p) => p.genreLabel.toLowerCase().contains(genre!.name.split(' ').first.toLowerCase()))
         .map((p) => _hydratePlaylist(userId, p))
         .toList();
 
     return {
       'genre': genre.toJson(),
-      'tracks': tracks.map((t) => t.toJson()).toList(),
+      'tracks': tracks.map((t) => t.toJson(viewerUserId: userId)).toList(),
       'playlists': playlists.map((p) => p.toJson()).toList(),
     };
   }
@@ -762,6 +549,7 @@ class InMemoryMusicRepository implements MusicRepository {
     final q = query.trim().toLowerCase();
     final matchedTracks = (type == 'all' || type == 'track')
         ? _tracks.values
+            .where((t) => _canViewTrack(userId, t))
             .where((t) =>
                 q.isEmpty ||
                 t.title.toLowerCase().contains(q) ||
@@ -773,6 +561,7 @@ class InMemoryMusicRepository implements MusicRepository {
 
     final matchedPlaylists = (type == 'all' || type == 'playlist')
         ? _playlists.values
+            .where((p) => p.isPublic || p.ownerId == userId)
             .where((p) =>
                 q.isEmpty ||
                 p.title.toLowerCase().contains(q) ||
@@ -800,7 +589,7 @@ class InMemoryMusicRepository implements MusicRepository {
 
     return {
       'query': query,
-      'tracks': matchedTracks.map((t) => t.toJson()).toList(),
+      'tracks': matchedTracks.map((t) => t.toJson(viewerUserId: userId)).toList(),
       'playlists': matchedPlaylists.map((p) => p.toJson()).toList(),
       'artists': matchedArtists.map((a) => a.toJson()).toList(),
       'albums': matchedAlbums.map((al) => al.toJson()).toList(),
@@ -848,21 +637,122 @@ class InMemoryMusicRepository implements MusicRepository {
 
   @override
   Future<TrackItem?> recognizeAudioSample(String userId, {String? hint}) async {
+    final visible = _tracks.values.where((t) => _canViewTrack(userId, t)).toList();
+    if (visible.isEmpty) return null;
     if (hint != null && hint.trim().isNotEmpty) {
       final h = hint.toLowerCase();
-      for (final t in _tracks.values) {
+      for (final t in visible) {
         if (t.title.toLowerCase().contains(h) || t.artistName.toLowerCase().contains(h)) {
           return _hydrateTrack(userId, t);
         }
       }
     }
-    return _hydrateTrack(userId, _tracks['trk_buoc_qua_mua_co_don']!);
+    return _hydrateTrack(userId, visible.first);
   }
 
   @override
-  Future<TrackItem?> getTrack(String userId, String trackId) async {
+  Future<TrackItem?> getTrack(String? userId, String trackId) async {
     final t = _tracks[trackId];
-    return t == null ? null : _hydrateTrack(userId, t);
+    if (t == null || !_canViewTrack(userId, t)) return null;
+    return _hydrateTrack(userId, t);
+  }
+
+  @override
+  Future<List<TrackItem>> getUserUploadedTracks(String userId) async {
+    return _tracks.values
+        .where((t) => t.ownerUserId == userId)
+        .map((t) => _hydrateTrack(userId, t))
+        .toList();
+  }
+
+  @override
+  Future<TrackItem> createUploadedTrack({
+    required String trackId,
+    required String ownerUserId,
+    required String title,
+    required String artistName,
+    required String albumTitle,
+    required int durationMs,
+    required String filePath,
+    required String originalFilename,
+    required String mimeType,
+    required int fileSizeBytes,
+    required String visibility,
+    required String genreSlug,
+    required List<String> moodTags,
+  }) async {
+    final item = TrackItem(
+      id: trackId,
+      ownerUserId: ownerUserId,
+      title: title,
+      artistId: 'art_user_$ownerUserId',
+      artistName: artistName,
+      albumTitle: albumTitle,
+      durationMs: durationMs,
+      filePath: filePath,
+      originalFilename: originalFilename,
+      mimeType: mimeType,
+      fileSizeBytes: fileSizeBytes,
+      visibility: visibility,
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+      coverUrl: 'https://picsum.photos/seed/$trackId/400/400',
+      genreSlug: genreSlug,
+      moodTags: moodTags,
+      playCount: 0,
+      isLiked: false,
+      isDownloaded: false,
+      lyrics: const [],
+    );
+    _tracks[trackId] = item;
+    return _hydrateTrack(ownerUserId, item);
+  }
+
+  @override
+  Future<TrackMutationResult> updateTrackMetadata({
+    required String userId,
+    required String trackId,
+    String? title,
+    String? artistName,
+    String? albumTitle,
+    String? visibility,
+    String? genreSlug,
+  }) async {
+    final existing = _tracks[trackId];
+    if (existing == null) return const TrackMutationResult(status: MutationStatus.notFound);
+    if (existing.ownerUserId != userId) {
+      return const TrackMutationResult(status: MutationStatus.forbidden);
+    }
+    final updated = existing.copyWith(
+      title: title?.trim(),
+      artistName: artistName?.trim(),
+      albumTitle: albumTitle?.trim(),
+      visibility: visibility,
+      genreSlug: genreSlug,
+    );
+    _tracks[trackId] = updated;
+    return TrackMutationResult(
+      status: MutationStatus.ok,
+      track: _hydrateTrack(userId, updated),
+    );
+  }
+
+  @override
+  Future<TrackMutationResult> deleteUploadedTrack(String userId, String trackId) async {
+    final existing = _tracks[trackId];
+    if (existing == null) return const TrackMutationResult(status: MutationStatus.notFound);
+    if (existing.ownerUserId != userId) {
+      return const TrackMutationResult(status: MutationStatus.forbidden);
+    }
+    _tracks.remove(trackId);
+    for (final u in _users.values) {
+      u.likedTrackIds.remove(trackId);
+      u.downloadedTrackIds.remove(trackId);
+    }
+    for (final pl in _playlists.values) {
+      pl.trackIds.remove(trackId);
+      pl.displayTrackCount = pl.trackIds.length;
+    }
+    return TrackMutationResult(status: MutationStatus.ok, track: existing);
   }
 
   @override
@@ -878,7 +768,7 @@ class InMemoryMusicRepository implements MusicRepository {
     required String source,
   }) async {
     final t = _tracks[trackId];
-    if (t == null) return;
+    if (t == null || !_canViewTrack(userId, t)) return;
     if (playedMs >= 10000) {
       _tracks[trackId] = t.copyWith(playCount: t.playCount + 1);
     }
@@ -927,7 +817,7 @@ class InMemoryMusicRepository implements MusicRepository {
     final album = _albums[albumId];
     if (album == null) return null;
     final tracks = _tracks.values
-        .where((t) => t.albumId == albumId)
+        .where((t) => t.albumId == albumId && _canViewTrack(userId, t))
         .map((t) => _hydrateTrack(userId, t))
         .toList();
     return AlbumItem(
@@ -946,10 +836,10 @@ class InMemoryMusicRepository implements MusicRepository {
   Future<PlayerStateSnapshot> getPlayerState(String userId) async {
     return _playerStates[userId] ??
         const PlayerStateSnapshot(
-          currentTrackId: 'trk_buoc_qua_mua_co_don',
+          currentTrackId: null,
           positionMs: 0,
           isPlaying: false,
-          queueTrackIds: ['trk_buoc_qua_mua_co_don'],
+          queueTrackIds: [],
         );
   }
 
@@ -972,9 +862,8 @@ class InMemoryMusicRepository implements MusicRepository {
     final liked = await getLikedTracks(userId);
     final downloaded = await getDownloadedTracks(userId);
     final playlists = _playlists.values
-        .where((p) => p.ownerId == userId || p.id == 'pl_daily_mood_01')
+        .where((p) => p.ownerId == userId)
         .where((p) {
-          if (filterType == 'playlist') return true;
           if (filterType == 'album') return p.isEditorial;
           return true;
         })
@@ -993,16 +882,14 @@ class InMemoryMusicRepository implements MusicRepository {
         .map((a) => _hydrateArtist(userId, a))
         .toList();
 
-    final albums = _albums.values.toList();
-
     return LibraryOverview(
-      likedCount: u?.likedTrackIds.length ?? liked.length,
-      downloadedCount: u?.downloadedTrackIds.length ?? downloaded.length,
+      likedCount: liked.length,
+      downloadedCount: downloaded.length,
       playlists: playlists,
       likedTracks: liked,
       downloadedTracks: downloaded,
       followedArtists: followedArtists,
-      albums: albums,
+      albums: _albums.values.toList(),
     );
   }
 
@@ -1013,6 +900,7 @@ class InMemoryMusicRepository implements MusicRepository {
     return u.likedTrackIds
         .map((id) => _tracks[id])
         .whereType<TrackItem>()
+        .where((t) => _canViewTrack(userId, t))
         .map((t) => _hydrateTrack(userId, t))
         .toList();
   }
@@ -1020,7 +908,8 @@ class InMemoryMusicRepository implements MusicRepository {
   @override
   Future<bool> setTrackLiked(String userId, String trackId, bool liked) async {
     final u = _users[userId];
-    if (u == null || !_tracks.containsKey(trackId)) return false;
+    final t = _tracks[trackId];
+    if (u == null || t == null || !_canViewTrack(userId, t)) return false;
     if (liked) {
       u.likedTrackIds.add(trackId);
     } else {
@@ -1036,6 +925,7 @@ class InMemoryMusicRepository implements MusicRepository {
     return u.downloadedTrackIds
         .map((id) => _tracks[id])
         .whereType<TrackItem>()
+        .where((t) => _canViewTrack(userId, t))
         .map((t) => _hydrateTrack(userId, t))
         .toList();
   }
@@ -1043,7 +933,8 @@ class InMemoryMusicRepository implements MusicRepository {
   @override
   Future<bool> setTrackDownloaded(String userId, String trackId, bool downloaded) async {
     final u = _users[userId];
-    if (u == null || !_tracks.containsKey(trackId)) return false;
+    final t = _tracks[trackId];
+    if (u == null || t == null || !_canViewTrack(userId, t)) return false;
     if (downloaded) {
       u.downloadedTrackIds.add(trackId);
     } else {
@@ -1118,7 +1009,8 @@ class InMemoryMusicRepository implements MusicRepository {
     required String trackId,
   }) async {
     final state = _playlists[playlistId];
-    if (state == null || !_tracks.containsKey(trackId)) {
+    final track = _tracks[trackId];
+    if (state == null || track == null || !_canViewTrack(userId, track)) {
       return const PlaylistMutationResult(status: MutationStatus.notFound);
     }
     if (state.ownerId != userId || state.isEditorial) {
@@ -1166,7 +1058,8 @@ class InMemoryMusicRepository implements MusicRepository {
       return const PlaylistMutationResult(status: MutationStatus.notFound);
     }
     for (final trackId in state.trackIds) {
-      if (_tracks.containsKey(trackId)) {
+      final t = _tracks[trackId];
+      if (t != null && _canViewTrack(userId, t)) {
         u.downloadedTrackIds.add(trackId);
       }
     }
@@ -1218,6 +1111,35 @@ class _UserState {
   final Set<String> likedTrackIds;
   final Set<String> downloadedTrackIds;
   final Set<String> followedArtistIds;
+}
+
+class _SessionState {
+  _SessionState({
+    required this.id,
+    required this.userId,
+    required this.refreshTokenHash,
+    required this.deviceLabel,
+    required this.revoked,
+    required this.expiresAt,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String refreshTokenHash;
+  final String deviceLabel;
+  bool revoked;
+  final DateTime expiresAt;
+  final String createdAt;
+
+  UserSessionItem toItem() => UserSessionItem(
+        id: id,
+        userId: userId,
+        deviceLabel: deviceLabel,
+        revoked: revoked,
+        expiresAt: expiresAt.toUtc().toIso8601String(),
+        createdAt: createdAt,
+      );
 }
 
 class _PlaylistState {

@@ -2,15 +2,26 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/dream_models.dart';
 import '../services/dream_api_client.dart';
+import '../services/dream_audio_player.dart';
+import '../services/dream_file_downloader.dart';
 
 class DreamAppController extends ChangeNotifier {
-  DreamAppController({required this.api});
+  DreamAppController({
+    required this.api,
+    DreamAudioPlayer? audioPlayer,
+    this.autoLoginDemo = false,
+  }) : audioPlayer = audioPlayer ?? RealDreamAudioPlayer() {
+    _bindAudioStreams();
+  }
 
   final DreamApiClient api;
+  final DreamAudioPlayer audioPlayer;
+  final bool autoLoginDemo;
 
   int currentTabIndex = 0;
-  bool isLoading = true;
+  bool isLoading = false;
   bool isConnected = false;
+  bool isUploading = false;
   String? errorMessage;
 
   String selectedMood = 'for_you';
@@ -22,6 +33,7 @@ class DreamAppController extends ChangeNotifier {
   List<DreamGenre> genres = const [];
   List<DreamSearchHistory> recentSearches = const [];
   DreamLibraryData? libraryData;
+  List<DreamTrack> myUploadedTracks = const [];
   List<DreamSubscriptionPlan> subscriptionPlans = const [];
   DreamPaymentOrder? activeQrOrder;
   bool isBillingBusy = false;
@@ -31,54 +43,159 @@ class DreamAppController extends ChangeNotifier {
   List<DreamPlaylist> searchPlaylists = const [];
   DreamTrack? recognizedTrack;
 
-  // Player state
+  // Real Audio Player state
   DreamTrack? currentTrack;
   List<DreamTrack> queue = const [];
-  bool isPlaying = true;
-  int positionMs = 42000;
+  bool isPlaying = false;
+  int positionMs = 0;
+  int? realDurationMs;
   String? currentStreamUrl;
   String grantedQuality = 'high';
   List<DreamLyricLine> currentLyrics = const [];
-  Timer? _ticker;
+
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration?>? _durSub;
+  StreamSubscription<bool>? _playingSub;
   bool _isDisposed = false;
 
+  bool get isAuthenticated => user != null;
+
+  void _bindAudioStreams() {
+    _posSub = audioPlayer.positionStream.listen((pos) {
+      if (_isDisposed) return;
+      positionMs = pos.inMilliseconds;
+      notifyListeners();
+    });
+    _durSub = audioPlayer.durationStream.listen((dur) {
+      if (_isDisposed || dur == null) return;
+      realDurationMs = dur.inMilliseconds;
+      if (currentTrack != null && dur.inMilliseconds > 0) {
+        currentTrack = DreamTrack(
+          id: currentTrack!.id,
+          ownerUserId: currentTrack!.ownerUserId,
+          isOwner: currentTrack!.isOwner,
+          title: currentTrack!.title,
+          artistName: currentTrack!.artistName,
+          albumTitle: currentTrack!.albumTitle,
+          durationMs: dur.inMilliseconds,
+          coverUrl: currentTrack!.coverUrl,
+          genreSlug: currentTrack!.genreSlug,
+          originalFilename: currentTrack!.originalFilename,
+          mimeType: currentTrack!.mimeType,
+          fileSizeBytes: currentTrack!.fileSizeBytes,
+          visibility: currentTrack!.visibility,
+          isLiked: currentTrack!.isLiked,
+          isDownloaded: currentTrack!.isDownloaded,
+        );
+      }
+      notifyListeners();
+    });
+    _playingSub = audioPlayer.playingStream.listen((playing) {
+      if (_isDisposed) return;
+      isPlaying = playing;
+      notifyListeners();
+    });
+  }
+
   Future<void> initialize() async {
+    if (!autoLoginDemo) {
+      return;
+    }
+    await loginWithEmail('minhanh@dreammusic.app', 'dream2026');
+  }
+
+  Future<void> loginWithEmail(String email, String password) async {
     isLoading = true;
     errorMessage = null;
     notifyListeners();
-
     try {
-      user = await api.login(
-        email: 'minhanh@dreammusic.app',
-        password: 'dream2026',
-      );
-      final results = await Future.wait([
-        api.getDiscover(mood: selectedMood),
-        api.getGenres(),
-        api.getRecentSearch(),
-        api.getLibrary(type: libraryFilter, sort: librarySort),
-      ]);
-      discoverData = results[0] as DreamDiscoverData;
-      genres = results[1] as List<DreamGenre>;
-      recentSearches = results[2] as List<DreamSearchHistory>;
-      libraryData = results[3] as DreamLibraryData;
+      user = await api.login(email: email, password: password);
       isConnected = true;
-
-      final tracks = discoverData?.featuredTracks ?? const [];
-      if (tracks.isNotEmpty) {
-        queue = tracks;
-        currentTrack = tracks.first;
-        await _loadTrackStreamAndLyrics(tracks.first);
-      }
+      await _loadAuthenticatedWorkspace();
     } catch (e) {
       isConnected = false;
-      errorMessage = e.toString();
-      _applyOfflineSeed();
+      errorMessage = e is DreamApiException ? e.message : e.toString();
+      rethrow;
     } finally {
       isLoading = false;
-      _ensureTicker();
-      notifyListeners();
+      if (!_isDisposed) notifyListeners();
     }
+  }
+
+  Future<void> registerAccount({
+    required String email,
+    required String password,
+    required String displayName,
+    required String handle,
+  }) async {
+    isLoading = true;
+    errorMessage = null;
+    notifyListeners();
+    try {
+      user = await api.register(
+        email: email,
+        password: password,
+        displayName: displayName,
+        handle: handle,
+      );
+      isConnected = true;
+      await _loadAuthenticatedWorkspace();
+    } catch (e) {
+      isConnected = false;
+      errorMessage = e is DreamApiException ? e.message : e.toString();
+      rethrow;
+    } finally {
+      isLoading = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> logout() async {
+    await audioPlayer.stop();
+    if (isConnected) {
+      await api.logout();
+    }
+    user = null;
+    currentTrack = null;
+    queue = const [];
+    isPlaying = false;
+    positionMs = 0;
+    discoverData = null;
+    libraryData = null;
+    myUploadedTracks = const [];
+    recentSearches = const [];
+    searchTracks = const [];
+    searchPlaylists = const [];
+    currentTabIndex = 0;
+    notifyListeners();
+  }
+
+  Future<void> _loadAuthenticatedWorkspace() async {
+    final results = await Future.wait([
+      api.getDiscover(mood: selectedMood),
+      api.getGenres(),
+      api.getRecentSearch(),
+      api.getLibrary(type: libraryFilter, sort: librarySort),
+      api.getMyUploadedTracks(),
+    ]);
+    discoverData = results[0] as DreamDiscoverData;
+    genres = results[1] as List<DreamGenre>;
+    recentSearches = results[2] as List<DreamSearchHistory>;
+    libraryData = results[3] as DreamLibraryData;
+    myUploadedTracks = results[4] as List<DreamTrack>;
+
+    final tracks = discoverData?.featuredTracks ?? const [];
+    if (tracks.isNotEmpty) {
+      queue = tracks;
+      currentTrack ??= tracks.first;
+    }
+  }
+
+  Future<void> refreshAll() async {
+    if (!isConnected || user == null) return;
+    await _loadAuthenticatedWorkspace();
+    user = await api.getProfile();
+    notifyListeners();
   }
 
   void setTab(int index) {
@@ -100,12 +217,28 @@ class DreamAppController extends ChangeNotifier {
     currentTrack = track;
     if (newQueue != null && newQueue.isNotEmpty) {
       queue = newQueue;
+    } else if (!queue.any((t) => t.id == track.id)) {
+      queue = [track, ...queue];
     }
-    isPlaying = true;
     positionMs = 0;
+    isPlaying = true;
     notifyListeners();
-    await _loadTrackStreamAndLyrics(track);
-    notifyListeners();
+
+    if (isConnected) {
+      try {
+        final stream = await api.getTrackStream(
+          track.id,
+          quality: user?.audioQuality ?? 'auto',
+        );
+        currentStreamUrl = stream.streamUrl;
+        grantedQuality = stream.grantedQuality;
+        currentLyrics = await api.getTrackLyrics(track.id);
+        if (stream.streamUrl.isNotEmpty) {
+          await audioPlayer.setUrlAndPlay(stream.streamUrl);
+        }
+      } catch (_) {}
+    }
+    if (!_isDisposed) notifyListeners();
   }
 
   Future<void> playPlaylistById(String playlistId) async {
@@ -118,20 +251,29 @@ class DreamAppController extends ChangeNotifier {
         }
       } catch (_) {}
     }
-    if (queue.isNotEmpty) {
-      await playTrack(queue.first);
+  }
+
+  Future<void> togglePlayPause() async {
+    if (isPlaying) {
+      isPlaying = false;
+      notifyListeners();
+      await audioPlayer.pause();
+    } else {
+      isPlaying = true;
+      notifyListeners();
+      if (currentStreamUrl != null) {
+        await audioPlayer.play();
+      } else if (currentTrack != null) {
+        await playTrack(currentTrack!);
+      }
     }
   }
 
-  void togglePlayPause() {
-    isPlaying = !isPlaying;
-    notifyListeners();
-  }
-
-  void seekTo(int ms) {
-    final maxMs = currentTrack?.durationMs ?? 180000;
+  Future<void> seekTo(int ms) async {
+    final maxMs = realDurationMs ?? currentTrack?.durationMs ?? 180000;
     positionMs = ms.clamp(0, maxMs);
     notifyListeners();
+    await audioPlayer.seek(Duration(milliseconds: positionMs));
   }
 
   Future<void> skipNext() async {
@@ -146,6 +288,66 @@ class DreamAppController extends ChangeNotifier {
     final idx = queue.indexWhere((t) => t.id == currentTrack!.id);
     final prev = queue[(idx - 1 + queue.length) % queue.length];
     await playTrack(prev);
+  }
+
+  Future<DreamTrack> uploadTrackFile({
+    required List<int> bytes,
+    required String filename,
+    required String title,
+    required String artistName,
+    required String albumTitle,
+    required String genreSlug,
+    required String visibility,
+  }) async {
+    isUploading = true;
+    notifyListeners();
+    try {
+      final created = await api.uploadTrack(
+        bytes: bytes,
+        filename: filename,
+        title: title,
+        artistName: artistName,
+        albumTitle: albumTitle,
+        genreSlug: genreSlug,
+        visibility: visibility,
+      );
+      await refreshAll();
+      return created;
+    } finally {
+      isUploading = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> toggleTrackVisibility(DreamTrack track) async {
+    final nextVis = track.visibility == 'public' ? 'private' : 'public';
+    await api.updateTrackMetadata(track.id, visibility: nextVis);
+    await refreshAll();
+  }
+
+  Future<void> deleteUploadedTrack(String trackId) async {
+    if (currentTrack?.id == trackId) {
+      await audioPlayer.stop();
+      currentTrack = null;
+      isPlaying = false;
+    }
+    await api.deleteUploadedTrack(trackId);
+    await refreshAll();
+  }
+
+  Future<String> downloadTrackToDevice(DreamTrack track) async {
+    final bytes = await api.downloadTrackBytes(track.id);
+    final filename = track.originalFilename.isNotEmpty
+        ? track.originalFilename
+        : '${track.title}.mp3';
+    final savedPath = await saveDownloadedAudioFile(
+      bytes: bytes,
+      filename: filename,
+      mimeType: track.mimeType,
+    );
+    await api.setTrackDownloaded(track.id, true);
+    await refreshAll();
+    return savedPath;
   }
 
   Future<void> toggleLikeCurrentTrack() async {
@@ -172,23 +374,7 @@ class DreamAppController extends ChangeNotifier {
 
     if (isConnected) {
       await api.setTrackLiked(track.id, nextLiked);
-      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-      user = await api.getProfile();
-      notifyListeners();
-    } else if (libraryData != null) {
-      final updatedLikes = nextLiked
-          ? [track.copyWith(isLiked: true), ...libraryData!.likedTracks.where((t) => t.id != track.id)]
-          : libraryData!.likedTracks.where((t) => t.id != track.id).toList();
-      libraryData = DreamLibraryData(
-        likedCount: updatedLikes.length,
-        downloadedCount: libraryData!.downloadedCount,
-        playlists: libraryData!.playlists,
-        likedTracks: updatedLikes,
-        downloadedTracks: libraryData!.downloadedTracks,
-        artists: libraryData!.artists,
-        albums: libraryData!.albums,
-      );
-      notifyListeners();
+      await refreshAll();
     }
   }
 
@@ -204,22 +390,7 @@ class DreamAppController extends ChangeNotifier {
 
     if (isConnected) {
       await api.setTrackDownloaded(track.id, nextDownloaded);
-      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-      notifyListeners();
-    } else if (libraryData != null) {
-      final updatedDl = nextDownloaded
-          ? [track.copyWith(isDownloaded: true), ...libraryData!.downloadedTracks.where((t) => t.id != track.id)]
-          : libraryData!.downloadedTracks.where((t) => t.id != track.id).toList();
-      libraryData = DreamLibraryData(
-        likedCount: libraryData!.likedCount,
-        downloadedCount: updatedDl.length,
-        playlists: libraryData!.playlists,
-        likedTracks: libraryData!.likedTracks,
-        downloadedTracks: updatedDl,
-        artists: libraryData!.artists,
-        albums: libraryData!.albums,
-      );
-      notifyListeners();
+      await refreshAll();
     }
   }
 
@@ -310,18 +481,14 @@ class DreamAppController extends ChangeNotifier {
   Future<void> deletePlaylist(String playlistId) async {
     if (isConnected) {
       await api.deletePlaylist(playlistId);
-      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-      user = await api.getProfile();
-      notifyListeners();
+      await refreshAll();
     }
   }
 
   Future<void> unfollowArtist(String artistId) async {
     if (isConnected) {
       await api.setArtistFollowed(artistId, false);
-      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-      user = await api.getProfile();
-      notifyListeners();
+      await refreshAll();
     }
   }
 
@@ -404,72 +571,22 @@ class DreamAppController extends ChangeNotifier {
     if (title.trim().isEmpty) return;
     if (isConnected) {
       await api.createPlaylist(title.trim());
-      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-      user = await api.getProfile();
-      notifyListeners();
-    } else if (libraryData != null) {
-      final localPl = DreamPlaylist(
-        id: 'pl_local_${DateTime.now().millisecondsSinceEpoch}',
-        title: title.trim(),
-        description: '',
-        curator: 'Của bạn',
-        badge: '',
-        genreLabel: 'Của bạn',
-        trackCount: 0,
-        coverUrl: '',
-        isDownloaded: false,
-      );
-      libraryData = DreamLibraryData(
-        likedCount: libraryData!.likedCount,
-        downloadedCount: libraryData!.downloadedCount,
-        playlists: [localPl, ...libraryData!.playlists],
-        likedTracks: libraryData!.likedTracks,
-        downloadedTracks: libraryData!.downloadedTracks,
-      );
-      notifyListeners();
+      await refreshAll();
     }
   }
 
   Future<void> updateAudioQuality(String quality) async {
     if (isConnected) {
       user = await api.updateSettings(audioQuality: quality);
-    } else if (user != null) {
-      user = DreamUser(
-        id: user!.id,
-        email: user!.email,
-        handle: user!.handle,
-        displayName: user!.displayName,
-        avatarUrl: user!.avatarUrl,
-        playlistCount: user!.playlistCount,
-        likedTrackCount: user!.likedTrackCount,
-        followingCount: user!.followingCount,
-        planTier: user!.planTier,
-        audioQuality: quality,
-        sleepTimerMinutes: user!.sleepTimerMinutes,
-      );
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<void> updateSleepTimer(int minutes) async {
     if (isConnected) {
       user = await api.updateSettings(sleepTimerMinutes: minutes);
-    } else if (user != null) {
-      user = DreamUser(
-        id: user!.id,
-        email: user!.email,
-        handle: user!.handle,
-        displayName: user!.displayName,
-        avatarUrl: user!.avatarUrl,
-        playlistCount: user!.playlistCount,
-        likedTrackCount: user!.likedTrackCount,
-        followingCount: user!.followingCount,
-        planTier: user!.planTier,
-        audioQuality: user!.audioQuality,
-        sleepTimerMinutes: minutes,
-      );
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<void> updateProfileName(String displayName, String handle) async {
@@ -501,7 +618,7 @@ class DreamAppController extends ChangeNotifier {
         priceVnd: 59000,
         interval: 'month',
         badge: 'Phổ biến',
-        features: ['Không quảng cáo', 'Nhạc Lossless FLAC', 'Tải ngoại tuyến'],
+        features: ['Không quảng cáo', 'Nhạc Lossless FLAC', 'Upload tối đa 100 MB/file'],
       ),
       DreamSubscriptionPlan(
         code: 'dream_plus_yearly',
@@ -510,14 +627,6 @@ class DreamAppController extends ChangeNotifier {
         interval: 'year',
         badge: 'Tiết kiệm 17%',
         features: ['Tiết kiệm 2 tháng', 'Không quảng cáo', 'Nhạc Lossless FLAC'],
-      ),
-      DreamSubscriptionPlan(
-        code: 'dream_plus_student',
-        name: 'Dream.plus Sinh viên',
-        priceVnd: 29000,
-        interval: 'month',
-        badge: 'Ưu đãi 50%',
-        features: ['Không quảng cáo', 'Nhạc Lossless FLAC'],
       ),
     ];
     notifyListeners();
@@ -531,32 +640,6 @@ class DreamAppController extends ChangeNotifier {
         activeQrOrder = await api.createQrOrder(
           planCode: planCode,
           paymentMethod: paymentMethod,
-        );
-      } else {
-        final plan = subscriptionPlans.firstWhere(
-          (p) => p.code == planCode,
-          orElse: () => const DreamSubscriptionPlan(
-            code: 'dream_plus_monthly',
-            name: 'Dream.plus Tháng',
-            priceVnd: 59000,
-            interval: 'month',
-            badge: 'Phổ biến',
-            features: [],
-          ),
-        );
-        activeQrOrder = DreamPaymentOrder(
-          id: 'ord_offline_demo',
-          planCode: plan.code,
-          planName: plan.name,
-          amountVnd: plan.priceVnd,
-          paymentMethod: paymentMethod,
-          qrPayload: '00020101021238540010A0000007270124000697042201120888202699990208QRIBFTTA',
-          bankName: 'MB Bank',
-          accountNumber: '088820269999',
-          accountName: 'DREAM MUSIC JSC',
-          transferContent: 'DREAMPLUS ORDOFFLINEDEMO',
-          status: 'pending',
-          expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
         );
       }
     } finally {
@@ -586,35 +669,6 @@ class DreamAppController extends ChangeNotifier {
         final res = await api.confirmQrOrder(order.id);
         activeQrOrder = res.order;
         user = res.user;
-      } else if (user != null) {
-        activeQrOrder = DreamPaymentOrder(
-          id: order.id,
-          planCode: order.planCode,
-          planName: order.planName,
-          amountVnd: order.amountVnd,
-          paymentMethod: order.paymentMethod,
-          qrPayload: order.qrPayload,
-          bankName: order.bankName,
-          accountNumber: order.accountNumber,
-          accountName: order.accountName,
-          transferContent: order.transferContent,
-          status: 'paid',
-          expiresAt: order.expiresAt,
-          paidAt: DateTime.now().toUtc().toIso8601String(),
-        );
-        user = DreamUser(
-          id: user!.id,
-          email: user!.email,
-          handle: user!.handle,
-          displayName: user!.displayName,
-          avatarUrl: user!.avatarUrl,
-          playlistCount: user!.playlistCount,
-          likedTrackCount: user!.likedTrackCount,
-          followingCount: user!.followingCount,
-          planTier: 'plus',
-          audioQuality: user!.audioQuality,
-          sleepTimerMinutes: user!.sleepTimerMinutes,
-        );
       }
       grantedQuality = 'lossless';
     } finally {
@@ -640,162 +694,14 @@ class DreamAppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _loadTrackStreamAndLyrics(DreamTrack track) async {
-    if (!isConnected) return;
-    try {
-      final stream = await api.getTrackStream(
-        track.id,
-        quality: user?.audioQuality ?? 'auto',
-      );
-      currentStreamUrl = stream.streamUrl;
-      grantedQuality = stream.grantedQuality;
-      currentLyrics = await api.getTrackLyrics(track.id);
-    } catch (_) {}
-  }
-
-  void _ensureTicker() {
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!isPlaying || currentTrack == null) return;
-      final duration = currentTrack!.durationMs;
-      if (positionMs + 1000 >= duration) {
-        positionMs = 0;
-      } else {
-        positionMs += 1000;
-      }
-      notifyListeners();
-    });
-  }
-
-  void _applyOfflineSeed() {
-    user = const DreamUser(
-      id: 'usr_minhanh',
-      email: 'minhanh@dreammusic.app',
-      handle: 'minhanh.mo',
-      displayName: 'Minh Anh',
-      avatarUrl: '',
-      playlistCount: 5,
-      likedTrackCount: 128,
-      followingCount: 12,
-      planTier: 'free',
-      audioQuality: 'auto',
-      sleepTimerMinutes: 0,
-    );
-    const defaultTrack = DreamTrack(
-      id: 'trk_buoc_qua_mua_co_don',
-      title: 'Bước qua mùa cô đơn',
-      artistName: 'Vũ.',
-      albumTitle: 'Một Vạn Năm',
-      durationMs: 278000,
-      coverUrl: '',
-      genreSlug: 'indie-viet',
-      isLiked: true,
-      isDownloaded: true,
-    );
-    currentTrack = defaultTrack;
-    queue = const [defaultTrack];
-    discoverData = const DreamDiscoverData(
-      moods: [
-        DreamMood(id: 'for_you', label: 'Dành cho bạn', active: true),
-        DreamMood(id: 'relax', label: 'Thư giãn', active: false),
-        DreamMood(id: 'focus', label: 'Tập trung', active: false),
-        DreamMood(id: 'energy', label: 'Năng lượng', active: false),
-      ],
-      heroMix: DreamHeroMix(
-        id: 'pl_daily_mood_01',
-        tag: 'BẢN PHỐI MỖI NGÀY',
-        title: 'Bật mood.\nChạm cảm xúc.',
-        subtitle: 'Một chút indie, một trời tự do.',
-        coverUrl: '',
-      ),
-      tasteMatches: [
-        DreamPlaylist(
-          id: 'pl_chieu_lo_dang',
-          title: 'Một chiều lơ đãng',
-          description: '',
-          curator: 'mơ.',
-          badge: 'INDIE VIỆT',
-          genreLabel: 'Indie Việt',
-          trackCount: 24,
-          coverUrl: '',
-          isDownloaded: true,
-        ),
-        DreamPlaylist(
-          id: 'pl_troi_giua_thanh_pho',
-          title: 'Trôi giữa thành phố',
-          description: '',
-          curator: 'mơ.',
-          badge: 'LATE NIGHT',
-          genreLabel: 'R&B, Soul',
-          trackCount: 32,
-          coverUrl: '',
-          isDownloaded: true,
-        ),
-      ],
-      featuredTracks: [defaultTrack],
-    );
-    genres = const [
-      DreamGenre(
-        slug: 'indie-viet',
-        name: 'Indie Việt',
-        subtitle: 'TỰ DO & MỘNG MƠ',
-        accentColor: '#DDF2A9',
-        indexLabel: '01',
-      ),
-      DreamGenre(
-        slug: 'rnb-soul',
-        name: 'R&B / Soul',
-        subtitle: 'ÊM ÁI & SÂU LẮNG',
-        accentColor: '#DCD3F8',
-        indexLabel: '02',
-      ),
-      DreamGenre(
-        slug: 'v-pop',
-        name: 'V-Pop',
-        subtitle: 'GIAI ĐIỆU QUEN THUỘC',
-        accentColor: '#FAD7C8',
-        indexLabel: '03',
-      ),
-      DreamGenre(
-        slug: 'chill-lofi',
-        name: 'Chill / Lo-fi',
-        subtitle: 'THẢ LỎNG MỘT CHÚT',
-        accentColor: '#D3ECFA',
-        indexLabel: '04',
-      ),
-    ];
-    recentSearches = const [
-      DreamSearchHistory(
-        id: 'sh_1',
-        targetType: 'playlist',
-        targetId: 'pl_chieu_lo_dang',
-        title: 'Một chiều lơ đãng',
-        subtitle: 'Playlist • mơ.',
-        coverUrl: '',
-      ),
-      DreamSearchHistory(
-        id: 'sh_2',
-        targetType: 'playlist',
-        targetId: 'pl_troi_giua_thanh_pho',
-        title: 'Trôi giữa thành phố',
-        subtitle: 'Playlist • mơ.',
-        coverUrl: '',
-      ),
-    ];
-    libraryData = DreamLibraryData(
-      likedCount: 128,
-      downloadedCount: 36,
-      playlists: discoverData!.tasteMatches,
-      likedTracks: const [defaultTrack],
-      downloadedTracks: const [defaultTrack],
-    );
-  }
-
   @override
   void dispose() {
     if (_isDisposed) return;
     _isDisposed = true;
-    _ticker?.cancel();
+    _posSub?.cancel();
+    _durSub?.cancel();
+    _playingSub?.cancel();
+    audioPlayer.dispose();
     super.dispose();
   }
 }

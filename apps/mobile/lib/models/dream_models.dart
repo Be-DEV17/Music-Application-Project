@@ -118,27 +118,51 @@ class DreamTrack {
     required this.genreSlug,
     required this.isLiked,
     required this.isDownloaded,
+    this.ownerUserId = '',
+    this.isOwner = false,
+    this.originalFilename = '',
+    this.mimeType = 'audio/mpeg',
+    this.fileSizeBytes = 0,
+    this.visibility = 'private',
   });
 
   final String id;
+  final String ownerUserId;
+  final bool isOwner;
   final String title;
   final String artistName;
   final String albumTitle;
   final int durationMs;
   final String coverUrl;
   final String genreSlug;
+  final String originalFilename;
+  final String mimeType;
+  final int fileSizeBytes;
+  final String visibility;
   final bool isLiked;
   final bool isDownloaded;
 
-  DreamTrack copyWith({bool? isLiked, bool? isDownloaded}) {
+  DreamTrack copyWith({
+    bool? isLiked,
+    bool? isDownloaded,
+    String? visibility,
+    String? title,
+    String? artistName,
+  }) {
     return DreamTrack(
       id: id,
-      title: title,
-      artistName: artistName,
+      ownerUserId: ownerUserId,
+      isOwner: isOwner,
+      title: title ?? this.title,
+      artistName: artistName ?? this.artistName,
       albumTitle: albumTitle,
       durationMs: durationMs,
       coverUrl: coverUrl,
       genreSlug: genreSlug,
+      originalFilename: originalFilename,
+      mimeType: mimeType,
+      fileSizeBytes: fileSizeBytes,
+      visibility: visibility ?? this.visibility,
       isLiked: isLiked ?? this.isLiked,
       isDownloaded: isDownloaded ?? this.isDownloaded,
     );
@@ -147,12 +171,18 @@ class DreamTrack {
   factory DreamTrack.fromJson(Map<String, dynamic> json) {
     return DreamTrack(
       id: json['id'] as String? ?? '',
+      ownerUserId: json['ownerUserId'] as String? ?? '',
+      isOwner: json['isOwner'] as bool? ?? false,
       title: json['title'] as String? ?? '',
       artistName: json['artistName'] as String? ?? 'Nghệ sĩ',
       albumTitle: json['albumTitle'] as String? ?? '',
       durationMs: (json['durationMs'] as num? ?? 180000).toInt(),
       coverUrl: json['coverUrl'] as String? ?? '',
       genreSlug: json['genreSlug'] as String? ?? 'indie-viet',
+      originalFilename: json['originalFilename'] as String? ?? '',
+      mimeType: json['mimeType'] as String? ?? 'audio/mpeg',
+      fileSizeBytes: (json['fileSizeBytes'] as num? ?? 0).toInt(),
+      visibility: json['visibility'] as String? ?? 'private',
       isLiked: json['isLiked'] as bool? ?? false,
       isDownloaded: json['isDownloaded'] as bool? ?? false,
     );
@@ -242,25 +272,24 @@ class DreamHeroMix {
 class DreamDiscoverData {
   const DreamDiscoverData({
     required this.moods,
-    required this.heroMix,
+    this.heroMix,
     required this.tasteMatches,
     required this.featuredTracks,
   });
 
   final List<DreamMood> moods;
-  final DreamHeroMix heroMix;
+  final DreamHeroMix? heroMix;
   final List<DreamPlaylist> tasteMatches;
   final List<DreamTrack> featuredTracks;
 
   factory DreamDiscoverData.fromJson(Map<String, dynamic> json) {
+    final heroRaw = json['heroMix'] as Map<String, dynamic>?;
     return DreamDiscoverData(
       moods: (json['moods'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamMood.fromJson)
           .toList(),
-      heroMix: DreamHeroMix.fromJson(
-        json['heroMix'] as Map<String, dynamic>? ?? const {},
-      ),
+      heroMix: heroRaw == null ? null : DreamHeroMix.fromJson(heroRaw),
       tasteMatches: (json['tasteMatches'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamPlaylist.fromJson)

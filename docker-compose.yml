@@ -32,8 +32,11 @@ services:
       DB_DRIVER: "postgres"
       DATABASE_URL: "postgres://dream:dream_secret_password@postgres:5432/dream_music?sslmode=disable"
       JWT_SECRET: "dream_dev_jwt_secret_2026"
+      STORAGE_DIR: "/app/storage/audio"
     ports:
       - "8080:8080"
+    volumes:
+      - audio_storage:/app/storage/audio
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
       interval: 10s
@@ -54,3 +57,4 @@ services:
 
 volumes:
   postgres_data:
+  audio_storage:

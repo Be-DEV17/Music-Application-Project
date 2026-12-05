@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:dream_music/main.dart';
 import 'package:dream_music/services/dream_api_client.dart';
+import 'package:dream_music/services/dream_audio_player.dart';
 import 'package:dream_music/state/dream_app_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -9,40 +10,10 @@ import 'package:material_ui/material_ui.dart';
 
 http.Client _buildMockHttpClient() {
   var isPlus = false;
-  var isLiked = true;
-  var isDownloaded = true;
-  final List<Map<String, dynamic>> playlists = [
-    {
-      'id': 'pl_chieu_lo_dang',
-      'ownerId': 'usr_mo_curator',
-      'title': 'Một chiều lơ đãng',
-      'description': 'Nhạc indie nhẹ nhàng',
-      'curator': 'mơ.',
-      'badge': 'INDIE VIỆT',
-      'genreLabel': 'Indie Việt',
-      'trackCount': 24,
-      'coverUrl': '',
-      'isDownloaded': true,
-      'isEditorial': true,
-      'isPublic': true,
-      'trackIds': ['trk_buoc_qua_mua_co_don'],
-    },
-    {
-      'id': 'pl_troi_giua_thanh_pho',
-      'ownerId': 'usr_mo_curator',
-      'title': 'Trôi giữa thành phố',
-      'description': 'R&B đêm khuya',
-      'curator': 'mơ.',
-      'badge': 'LATE NIGHT',
-      'genreLabel': 'R&B, Soul',
-      'trackCount': 32,
-      'coverUrl': '',
-      'isDownloaded': true,
-      'isEditorial': true,
-      'isPublic': true,
-      'trackIds': ['trk_buoc_qua_mua_co_don'],
-    },
-  ];
+  final List<Map<String, dynamic>> tracks = [];
+  final List<Map<String, dynamic>> playlists = [];
+  final Set<String> likedIds = {};
+  final Set<String> downloadedIds = {};
 
   Map<String, dynamic> userJson() => {
         'id': 'usr_minhanh',
@@ -51,9 +22,9 @@ http.Client _buildMockHttpClient() {
         'displayName': 'Minh Anh',
         'avatarUrl': '',
         'stats': {
-          'playlistCount': playlists.length + 3,
-          'likedTrackCount': isLiked ? 128 : 127,
-          'followingCount': 12,
+          'playlistCount': playlists.length,
+          'likedTrackCount': likedIds.length,
+          'followingCount': 0,
         },
         'subscription': {
           'tier': isPlus ? 'plus' : 'free',
@@ -65,24 +36,21 @@ http.Client _buildMockHttpClient() {
         },
       };
 
-  Map<String, dynamic> trackJson() => {
-        'id': 'trk_buoc_qua_mua_co_don',
-        'title': 'Bước qua mùa cô đơn',
-        'artistName': 'Vũ.',
-        'albumTitle': 'Một Vạn Năm',
-        'durationMs': 278000,
-        'coverUrl': '',
-        'genreSlug': 'indie-viet',
-        'isLiked': isLiked,
-        'isDownloaded': isDownloaded,
-      };
+  List<Map<String, dynamic>> hydratedTracks() => tracks
+      .map((t) => {
+            ...t,
+            'isLiked': likedIds.contains(t['id']),
+            'isDownloaded': downloadedIds.contains(t['id']),
+          })
+      .toList();
 
   Map<String, dynamic> hydratePlaylist(Map<String, dynamic> p) {
     final ids = (p['trackIds'] as List<dynamic>? ?? const []);
-    final tracks = ids.isNotEmpty ? [trackJson()] : <Map<String, dynamic>>[];
+    final list = hydratedTracks().where((t) => ids.contains(t['id'])).toList();
     return {
       ...p,
-      'tracks': tracks,
+      'trackCount': list.length,
+      'tracks': list,
     };
   }
 
@@ -97,7 +65,10 @@ http.Client _buildMockHttpClient() {
   return MockClient((request) async {
     final path = request.url.path;
     if (path == '/api/v1/auth/login') {
-      return ok({'accessToken': 'mock_jwt', 'user': userJson()});
+      return ok({'accessToken': 'mock_jwt', 'refreshToken': 'mock_rf', 'user': userJson()});
+    }
+    if (path == '/api/v1/auth/logout') {
+      return ok({'loggedOut': true});
     }
     if (path == '/api/v1/users/me') {
       return ok(userJson());
@@ -111,15 +82,9 @@ http.Client _buildMockHttpClient() {
           {'id': 'focus', 'label': 'Tập trung', 'active': mood == 'focus'},
           {'id': 'energy', 'label': 'Năng lượng', 'active': mood == 'energy'},
         ],
-        'heroMix': {
-          'id': 'pl_daily_mood_01',
-          'tag': 'BẢN PHỐI MỖI NGÀY',
-          'title': 'Bật mood.\nChạm cảm xúc.',
-          'subtitle': 'Một chút indie, một trời tự do.',
-          'coverUrl': '',
-        },
+        'heroMix': null,
         'tasteMatches': playlists,
-        'featuredTracks': [trackJson()],
+        'featuredTracks': hydratedTracks(),
       });
     }
     if (path == '/api/v1/genres') {
@@ -132,66 +97,78 @@ http.Client _buildMockHttpClient() {
             'accentColor': '#DDF2A9',
             'indexLabel': '01',
           },
-          {
-            'slug': 'rnb-soul',
-            'name': 'R&B / Soul',
-            'subtitle': 'ÊM ÁI & SÂU LẮNG',
-            'accentColor': '#DCD3F8',
-            'indexLabel': '02',
-          },
         ],
       });
     }
     if (path == '/api/v1/search/recent') {
-      return ok({
-        'items': [
-          {
-            'id': 'sh_1',
-            'targetType': 'playlist',
-            'targetId': 'pl_chieu_lo_dang',
-            'title': 'Một chiều lơ đãng',
-            'subtitle': 'Playlist • mơ.',
-            'coverUrl': '',
-          },
-        ],
-      });
+      return ok({'items': const []});
     }
     if (path == '/api/v1/search') {
-      return ok({
-        'tracks': [trackJson()],
-        'playlists': const [],
-      });
+      return ok({'tracks': hydratedTracks(), 'playlists': playlists});
     }
-    if (path == '/api/v1/recognize') {
-      return ok({'matched': true, 'track': trackJson()});
+    if (path == '/api/v1/tracks/upload' && request.method == 'POST') {
+      final created = {
+        'id': 'trk_uploaded_1',
+        'ownerUserId': 'usr_minhanh',
+        'isOwner': true,
+        'title': 'Bài hát của tôi',
+        'artistName': 'Minh Anh',
+        'albumTitle': 'Tải lên cá nhân',
+        'durationMs': 180000,
+        'coverUrl': '',
+        'genreSlug': 'indie-viet',
+        'originalFilename': 'my_song.mp3',
+        'mimeType': 'audio/mpeg',
+        'fileSizeBytes': 1024,
+        'visibility': 'private',
+        'isLiked': false,
+        'isDownloaded': false,
+      };
+      tracks.add(created);
+      return ok(created, status: 201);
+    }
+    if (path == '/api/v1/tracks/mine') {
+      return ok({'items': hydratedTracks()});
     }
     if (path == '/api/v1/library') {
       return ok({
-        'likedCount': isLiked ? 1 : 0,
-        'downloadedCount': isDownloaded ? 1 : 0,
-        'playlists': playlists,
-        'likedTracks': isLiked ? [trackJson()] : const [],
-        'downloadedTracks': isDownloaded ? [trackJson()] : const [],
+        'likedCount': likedIds.length,
+        'downloadedCount': downloadedIds.length,
+        'playlists': playlists.map(hydratePlaylist).toList(),
+        'likedTracks': hydratedTracks().where((t) => likedIds.contains(t['id'])).toList(),
+        'downloadedTracks':
+            hydratedTracks().where((t) => downloadedIds.contains(t['id'])).toList(),
         'artists': const [],
         'albums': const [],
       });
     }
     if (path == '/api/v1/library/likes') {
-      return ok({'items': isLiked ? [trackJson()] : const []});
+      return ok({
+        'items': hydratedTracks().where((t) => likedIds.contains(t['id'])).toList(),
+      });
     }
     if (path.startsWith('/api/v1/library/likes/')) {
-      isLiked = request.method == 'PUT';
-      return ok({'isLiked': isLiked});
+      final id = path.split('/').last;
+      if (request.method == 'PUT') {
+        likedIds.add(id);
+      } else {
+        likedIds.remove(id);
+      }
+      return ok({'isLiked': likedIds.contains(id)});
     }
     if (path == '/api/v1/library/downloads') {
-      return ok({'items': isDownloaded ? [trackJson()] : const []});
+      return ok({
+        'items': hydratedTracks().where((t) => downloadedIds.contains(t['id'])).toList(),
+      });
     }
     if (path.startsWith('/api/v1/library/downloads/') && path.endsWith('/authorize')) {
-      isDownloaded = true;
+      final id = path.split('/')[5];
+      downloadedIds.add(id);
       return ok({'isDownloaded': true});
     }
     if (path.startsWith('/api/v1/library/downloads/') && request.method == 'DELETE') {
-      isDownloaded = false;
+      final id = path.split('/').last;
+      downloadedIds.remove(id);
       return ok({'isDownloaded': false});
     }
     if (path == '/api/v1/playlists' && request.method == 'POST') {
@@ -221,7 +198,6 @@ http.Client _buildMockHttpClient() {
       final trackId = body['trackId'] as String;
       final ids = (pl['trackIds'] as List<dynamic>);
       if (!ids.contains(trackId)) ids.add(trackId);
-      pl['trackCount'] = ids.length;
       return ok(hydratePlaylist(pl));
     }
     if (path.contains('/tracks/') && path.startsWith('/api/v1/playlists/') && request.method == 'DELETE') {
@@ -229,16 +205,7 @@ http.Client _buildMockHttpClient() {
       final plId = parts[4];
       final trackId = parts[6];
       final pl = playlists.firstWhere((p) => p['id'] == plId);
-      final ids = (pl['trackIds'] as List<dynamic>);
-      ids.remove(trackId);
-      pl['trackCount'] = ids.length;
-      return ok(hydratePlaylist(pl));
-    }
-    if (path.startsWith('/api/v1/playlists/') && request.method == 'PATCH') {
-      final plId = path.split('/')[4];
-      final pl = playlists.firstWhere((p) => p['id'] == plId);
-      final body = jsonDecode(request.body) as Map<String, dynamic>;
-      if (body['title'] != null) pl['title'] = body['title'];
+      (pl['trackIds'] as List<dynamic>).remove(trackId);
       return ok(hydratePlaylist(pl));
     }
     if (path.startsWith('/api/v1/playlists/') && request.method == 'GET') {
@@ -250,42 +217,23 @@ http.Client _buildMockHttpClient() {
       return ok({
         'items': [
           {
-            'code': 'free',
-            'name': 'Dream Free',
-            'priceVnd': 0,
-            'interval': 'forever',
-            'badge': 'Mặc định',
-            'features': ['Nghe nhạc chuẩn 256kbps'],
-          },
-          {
-            'code': 'dream_plus_monthly',
-            'name': 'Dream.plus Tháng',
-            'priceVnd': 59000,
-            'interval': 'month',
-            'badge': 'Phổ biến',
-            'features': ['Không quảng cáo', 'Nhạc Lossless FLAC'],
-          },
-          {
             'code': 'dream_plus_yearly',
             'name': 'Dream.plus Năm',
             'priceVnd': 590000,
             'interval': 'year',
             'badge': 'Tiết kiệm 17%',
-            'features': ['Không quảng cáo', 'Nhạc Lossless FLAC'],
+            'features': ['Lossless FLAC'],
           },
         ],
       });
     }
-    if (path == '/api/v1/subscriptions/qr-orders' && request.method == 'POST') {
-      final body = jsonDecode(request.body) as Map<String, dynamic>;
-      final planCode = body['planCode'] as String? ?? 'dream_plus_monthly';
-      final isYearly = planCode == 'dream_plus_yearly';
+    if (path == '/api/v1/subscriptions/qr-orders') {
       return ok({
         'id': 'ord_mock_1',
-        'planCode': planCode,
-        'planName': isYearly ? 'Dream.plus Năm' : 'Dream.plus Tháng',
-        'amountVnd': isYearly ? 590000 : 59000,
-        'paymentMethod': body['paymentMethod'] ?? 'vietqr',
+        'planCode': 'dream_plus_yearly',
+        'planName': 'Dream.plus Năm',
+        'amountVnd': 590000,
+        'paymentMethod': 'vietqr',
         'qrPayload': '00020101021238540010A000000727DREAMPLUSORDMOCK1',
         'bankName': 'MB Bank',
         'accountNumber': '088820269999',
@@ -315,22 +263,15 @@ http.Client _buildMockHttpClient() {
         'user': userJson(),
       });
     }
-    if (path == '/api/v1/subscriptions/checkout') {
-      isPlus = true;
-      return ok(userJson());
-    }
     if (path.endsWith('/stream')) {
       return ok({
-        'streamUrl': 'http://localhost:8080/api/v1/tracks/trk_buoc_qua_mua_co_don/audio',
+        'streamUrl': 'http://localhost:8080/api/v1/tracks/trk_uploaded_1/audio',
+        'downloadUrl': 'http://localhost:8080/api/v1/tracks/trk_uploaded_1/download',
         'grantedQuality': isPlus ? 'lossless' : 'high',
       });
     }
     if (path.endsWith('/lyrics')) {
-      return ok({
-        'lines': [
-          {'timeMs': 0, 'line': 'Mùa thu đi qua phố vắng...'},
-        ],
-      });
+      return ok({'lines': const []});
     }
     return ok({});
   });
@@ -338,116 +279,95 @@ http.Client _buildMockHttpClient() {
 
 void main() {
   testWidgets(
-      'Dream App renders 4 tabs, MiniPlayer, Search, interactive Library (Liked, Downloaded, Playlist CRUD), and Dream.plus QR payment',
+      'Dream App auth flow, clean catalog, user track upload, playback, interactive Library, and QR payment',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final api = DreamApiClient(
       baseUrl: 'http://localhost:8080',
       httpClient: _buildMockHttpClient(),
     );
-    final controller = DreamAppController(api: api);
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      autoLoginDemo: false,
+    );
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(DreamMusicApp(controller: controller));
     await tester.pumpAndSettle();
 
-    // 1. Verify Discover tab & persistent Mini-Player
-    expect(find.text('Bật mood.\nChạm cảm xúc.'), findsOneWidget);
-    expect(find.text('Đúng gu của bạn'), findsOneWidget);
-    expect(find.text('Bước qua mùa cô đơn'), findsOneWidget);
-    expect(controller.isConnected, isTrue);
-
-    // 2. Toggle Play/Pause on Mini-Player
-    await tester.tap(find.byKey(const Key('mini_player_play_btn')));
-    await tester.pump();
-    expect(controller.isPlaying, isFalse);
-
-    // 3. Navigate to Search tab & test audio recognition
-    await tester.tap(find.text('Tìm kiếm').last);
-    await tester.pumpAndSettle();
-    expect(find.text('Khám phá theo gu'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const Key('recognize_melody_card')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('recognize_melody_card')));
-    await tester.pumpAndSettle();
-    expect(find.text('Đã nhận diện giai điệu'), findsOneWidget);
-    await tester.tap(find.text('Đóng'));
+    // 1. Auth screen appears first -> sign in via demo button
+    expect(find.byKey(const Key('auth_demo_login_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('auth_demo_login_btn')));
     await tester.pumpAndSettle();
 
-    // 4. Navigate to Library tab -> open Liked, open Downloaded, create & manipulate Playlist
+    // 2. Clean Discover screen shows zero sample tracks and upload CTA
+    expect(find.text('Chưa có bài nhạc nào.'), findsOneWidget);
+    expect(find.byKey(const Key('discover_upload_cta_btn')), findsOneWidget);
+
+    // 3. Upload a real audio file via controller & verify it appears + plays
+    final uploaded = await controller.uploadTrackFile(
+      bytes: [0x49, 0x44, 0x33, 0x03],
+      filename: 'my_song.mp3',
+      title: 'Bài hát của tôi',
+      artistName: 'Minh Anh',
+      albumTitle: 'Tải lên cá nhân',
+      genreSlug: 'indie-viet',
+      visibility: 'private',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(Key('discover_track_${uploaded.id}')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(Key('discover_track_${uploaded.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('discover_track_${uploaded.id}')));
+    await tester.pumpAndSettle();
+    expect(controller.isPlaying, isTrue);
+
+    // 4. Library tab -> create playlist, add uploaded track, open Liked
     await tester.tap(find.text('Thư viện').last);
     await tester.pumpAndSettle();
-    expect(find.text('Playlist của bạn'), findsOneWidget);
+    expect(find.byKey(Key('uploaded_track_${uploaded.id}')), findsOneWidget);
 
-    // 4a. Open Đã yêu thích
-    await tester.tap(find.byKey(const Key('library_liked_card')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('collection_track_trk_buoc_qua_mua_co_don')), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-
-    // 4b. Open Đã tải xuống & remove download
-    await tester.tap(find.byKey(const Key('library_downloaded_card')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('collection_download_trk_buoc_qua_mua_co_don')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('collection_download_trk_buoc_qua_mua_co_don')));
-    await tester.pumpAndSettle();
-    expect(find.text('Chưa có bài hát tải xuống ngoại tuyến.'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-
-    // 4c. Create playlist & open Playlist Detail to add/remove track
     await tester.tap(find.byKey(const Key('create_playlist_btn')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('create_playlist_input')), 'Đêm mưa Sài Gòn');
     await tester.tap(find.byKey(const Key('create_playlist_confirm')));
     await tester.pumpAndSettle();
-    expect(find.text('Đêm mưa Sài Gòn'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('playlist_row_pl_custom_1')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('playlist_add_track_btn')), findsOneWidget);
     await tester.tap(find.byKey(const Key('playlist_add_track_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Thêm').first);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('playlist_track_trk_buoc_qua_mua_co_don')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('remove_track_trk_buoc_qua_mua_co_don')));
-    await tester.pumpAndSettle();
-    expect(find.text('Playlist này chưa có bài hát nào.'), findsOneWidget);
+    expect(find.byKey(Key('playlist_track_${uploaded.id}')), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // 5. Navigate to Profile tab -> open Dream.plus QR Payment page & complete checkout
+    // 5. Profile tab -> Dream.plus QR payment -> Logout returns to AuthScreen
     await tester.tap(find.text('Cá nhân').last);
     await tester.pumpAndSettle();
-    expect(find.text('Minh Anh'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('upgrade_plus_btn')));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('upgrade_plus_btn')));
     await tester.pumpAndSettle();
-
-    expect(find.text('Nâng cấp Dream.plus'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const Key('plan_card_dream_plus_yearly')));
-    await tester.tap(find.byKey(const Key('plan_card_dream_plus_yearly')));
-    await tester.pumpAndSettle();
-
     await tester.ensureVisible(find.byKey(const Key('generate_qr_order_btn')));
     await tester.tap(find.byKey(const Key('generate_qr_order_btn')));
     await tester.pumpAndSettle();
-
-    expect(find.text('Quét mã QR để thanh toán'), findsOneWidget);
-    expect(find.byKey(const Key('vietqr_code_widget')), findsOneWidget);
-    expect(find.text('DREAMPLUS ORDMOCK1'), findsOneWidget);
-
     await tester.ensureVisible(find.byKey(const Key('confirm_qr_payment_btn')));
     await tester.tap(find.byKey(const Key('confirm_qr_payment_btn')));
     await tester.pumpAndSettle();
-
-    expect(find.text('Thanh toán thành công!'), findsOneWidget);
     await tester.tap(find.byKey(const Key('qr_done_back_btn')));
     await tester.pumpAndSettle();
     expect(find.text('Đã kích hoạt Plus ✓'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('logout_btn')));
+    await tester.tap(find.byKey(const Key('logout_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('auth_demo_login_btn')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

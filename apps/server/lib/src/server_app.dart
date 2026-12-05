@@ -1,16 +1,27 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 import 'auth/jwt_service.dart';
 import 'repositories/music_repository.dart';
 import 'routes/api_router.dart';
+import 'storage/audio_file_storage.dart';
 
 /// Creates the Shelf HTTP pipeline with CORS, JSON error recovery, and API routes.
 Handler createDreamServerHandler({
   required MusicRepository repository,
   required JwtService jwtService,
+  AudioFileStorage? audioStorage,
 }) {
-  final apiRouter = ApiRouter(repository: repository, jwtService: jwtService);
+  final storage = audioStorage ??
+      LocalAudioFileStorage(
+        baseDir: '${Directory.systemTemp.path}${Platform.pathSeparator}dream_audio_default',
+      );
+  final apiRouter = ApiRouter(
+    repository: repository,
+    jwtService: jwtService,
+    audioStorage: storage,
+  );
 
   final errorMiddleware = createMiddleware(
     errorHandler: (Object error, StackTrace stackTrace) {

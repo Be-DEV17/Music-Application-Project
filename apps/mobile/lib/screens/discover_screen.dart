@@ -3,11 +3,20 @@ import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import 'upload_track_screen.dart';
 
 class DiscoverScreen extends StatelessWidget {
   const DiscoverScreen({super.key, required this.controller});
 
   final DreamAppController controller;
+
+  void _openUpload(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => UploadTrackScreen(controller: controller),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -16,142 +25,259 @@ class DiscoverScreen extends StatelessWidget {
       return const Center(child: CircularProgressIndicator());
     }
 
+    final tracks = discover.featuredTracks;
+
     return SafeArea(
       bottom: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Dream',
-                        style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -1.0,
-                          color: DreamColors.ink,
+      child: RefreshIndicator(
+        onRefresh: controller.refreshAll,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 120),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Dream',
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -1.0,
+                            color: DreamColors.ink,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        'Âm nhạc cho mọi cảm xúc.',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: DreamColors.muted,
+                        SizedBox(height: 2),
+                        Text(
+                          'Âm nhạc cho mọi cảm xúc.',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: DreamColors.muted,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                _CircleIconButton(
-                  icon: Icons.search_rounded,
-                  onTap: () => controller.setTab(1),
-                ),
-                const SizedBox(width: 8),
-                _CircleIconButton(
-                  icon: Icons.notifications_none_rounded,
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Bản phối mới hôm nay đã sẵn sàng trên Dream.'),
+                  _CircleIconButton(
+                    icon: Icons.upload_rounded,
+                    onTap: () => _openUpload(context),
+                  ),
+                  const SizedBox(width: 8),
+                  _CircleIconButton(
+                    icon: Icons.search_rounded,
+                    onTap: () => controller.setTab(1),
+                  ),
+                  const SizedBox(width: 8),
+                  _CircleIconButton(
+                    icon: Icons.notifications_none_rounded,
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Tải lên file nhạc thật để nghe ngay trên Dream.'),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                height: 40,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: discover.moods.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final mood = discover.moods[index];
+                    final selected = mood.id == controller.selectedMood;
+                    return ChoiceChip(
+                      label: Text(mood.label),
+                      selected: selected,
+                      showCheckmark: false,
+                      onSelected: (_) => controller.selectMood(mood.id),
+                      selectedColor: DreamColors.ink,
+                      backgroundColor: DreamColors.surfaceSoft,
+                      labelStyle: TextStyle(
+                        color: selected ? Colors.white : DreamColors.ink,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
                       ),
+                      shape: const StadiumBorder(),
+                      side: BorderSide.none,
                     );
                   },
                 ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: discover.moods.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final mood = discover.moods[index];
-                  final selected = mood.id == controller.selectedMood;
-                  return ChoiceChip(
-                    label: Text(mood.label),
-                    selected: selected,
-                    showCheckmark: false,
-                    onSelected: (_) => controller.selectMood(mood.id),
-                    selectedColor: DreamColors.ink,
-                    backgroundColor: DreamColors.surfaceSoft,
-                    labelStyle: TextStyle(
-                      color: selected ? Colors.white : DreamColors.ink,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                    ),
-                    shape: const StadiumBorder(),
-                    side: BorderSide.none,
-                  );
-                },
               ),
-            ),
-            const SizedBox(height: 18),
-            _HeroMixCard(
-              hero: discover.heroMix,
-              onPlay: () => controller.playPlaylistById(discover.heroMix.id),
-            ),
-            const SizedBox(height: 22),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Đúng gu của bạn',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
-                    color: DreamColors.ink,
+              const SizedBox(height: 18),
+              if (discover.heroMix != null)
+                _HeroMixCard(
+                  hero: discover.heroMix!,
+                  onPlay: () => controller.playPlaylistById(discover.heroMix!.id),
+                )
+              else
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: DreamColors.darkCard,
+                    borderRadius: BorderRadius.circular(24),
                   ),
-                ),
-                GestureDetector(
-                  onTap: () => controller.setTab(2),
-                  child: const Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Xem tất cả',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: DreamColors.muted,
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: DreamColors.lime,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'KHÔNG GIAN ÂM NHẠC CÁ NHÂN',
+                          style: TextStyle(
+                            color: DreamColors.ink,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                      SizedBox(width: 3),
-                      Icon(Icons.north_east_rounded, size: 15, color: DreamColors.muted),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Chưa có bài nhạc nào.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Tải lên file nhạc (.mp3, .wav, .m4a, .flac) để nghe trực tiếp và chia sẻ với mọi người.',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.78),
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        key: const Key('discover_upload_cta_btn'),
+                        onPressed: () => _openUpload(context),
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text(
+                          'Tải nhạc lên ngay',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: DreamColors.lime,
+                          foregroundColor: DreamColors.ink,
+                          shape: const StadiumBorder(),
+                          elevation: 0,
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: discover.tasteMatches.length.clamp(0, 4),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 14,
-                childAspectRatio: 0.78,
+              const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Kho nhạc khả dụng',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                        color: DreamColors.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: () => controller.setTab(2),
+                    child: const Row(
+                      children: [
+                        Text(
+                          'Thư viện',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: DreamColors.muted,
+                          ),
+                        ),
+                        SizedBox(width: 3),
+                        Icon(Icons.north_east_rounded, size: 15, color: DreamColors.muted),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              itemBuilder: (context, index) {
-                final playlist = discover.tasteMatches[index];
-                return _TasteMatchCard(
-                  playlist: playlist,
-                  onTap: () => controller.playPlaylistById(playlist.id),
-                );
-              },
-            ),
-          ],
+              const SizedBox(height: 12),
+              if (tracks.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: DreamColors.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: DreamColors.border),
+                  ),
+                  child: const Text(
+                    'Kho nhạc đang sạch (không có nhạc mẫu). Hãy bấm "Tải nhạc lên ngay" để thêm bài hát thật của bạn.',
+                    style: TextStyle(color: DreamColors.muted, fontSize: 13.5),
+                  ),
+                )
+              else
+                ...tracks.map(
+                  (track) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Material(
+                      color: DreamColors.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: const BorderSide(color: DreamColors.border),
+                      ),
+                      child: ListTile(
+                        key: Key('discover_track_${track.id}'),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        leading: DreamArtwork(
+                          seed: track.id,
+                          imageUrl: track.coverUrl,
+                          width: 48,
+                          height: 48,
+                          borderRadius: 10,
+                        ),
+                        title: Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '${track.artistName} • ${track.visibility == "public" ? "Công khai" : "Riêng tư"}',
+                          style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.play_circle_filled_rounded,
+                              color: DreamColors.ink, size: 32),
+                          onPressed: () => controller.playTrack(track, newQueue: tracks),
+                        ),
+                        onTap: () => controller.playTrack(track, newQueue: tracks),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -191,7 +317,7 @@ class _HeroMixCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 220,
+      height: 200,
       child: Stack(
         children: [
           Positioned.fill(
@@ -229,7 +355,7 @@ class _HeroMixCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    hero.tag,
+                    hero.tag.isEmpty ? 'PLAYLIST NỔI BẬT' : hero.tag,
                     style: const TextStyle(
                       color: DreamColors.ink,
                       fontSize: 10.5,
@@ -243,33 +369,20 @@ class _HeroMixCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            hero.title,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 25,
-                              height: 1.12,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            hero.subtitle,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.8),
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        hero.title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          height: 1.15,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Container(
-                      width: 52,
-                      height: 52,
+                      width: 50,
+                      height: 50,
                       decoration: const BoxDecoration(
                         color: DreamColors.lime,
                         shape: BoxShape.circle,
@@ -280,104 +393,13 @@ class _HeroMixCard extends StatelessWidget {
                         icon: const Icon(
                           Icons.play_arrow_rounded,
                           color: DreamColors.ink,
-                          size: 30,
+                          size: 28,
                         ),
                       ),
                     ),
                   ],
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TasteMatchCard extends StatelessWidget {
-  const _TasteMatchCard({required this.playlist, required this.onTap});
-
-  final DreamPlaylist playlist;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isIndie = playlist.badge.contains('INDIE');
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: DreamArtwork(
-                    seed: playlist.id,
-                    imageUrl: playlist.coverUrl,
-                    borderRadius: 18,
-                  ),
-                ),
-                Positioned(
-                  top: 10,
-                  left: 10,
-                  child: Text(
-                    playlist.curator,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-                const Positioned(
-                  top: 10,
-                  right: 10,
-                  child: Icon(Icons.north_east_rounded, color: Colors.white, size: 16),
-                ),
-                if (playlist.badge.isNotEmpty)
-                  Positioned(
-                    bottom: 10,
-                    left: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isIndie ? DreamColors.lime : DreamColors.pastelPeach,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        playlist.badge,
-                        style: const TextStyle(
-                          color: DreamColors.ink,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            playlist.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w700,
-              color: DreamColors.ink,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${playlist.genreLabel} • ${playlist.trackCount} bài hát',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12,
-              color: DreamColors.muted,
             ),
           ),
         ],

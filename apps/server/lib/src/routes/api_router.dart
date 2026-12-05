@@ -1,11 +1,15 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:http_parser/http_parser.dart';
+import 'package:mime/mime.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
-import '../audio/wav_generator.dart';
 import '../auth/jwt_service.dart';
 import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import '../repositories/music_repository.dart';
+import '../storage/audio_file_storage.dart';
 
 class _InvalidJsonException implements Exception {
   const _InvalidJsonException();
@@ -16,11 +20,15 @@ class ApiRouter {
   ApiRouter({
     required MusicRepository repository,
     required JwtService jwtService,
+    required AudioFileStorage audioStorage,
   })  : _repo = repository,
-        _jwt = jwtService;
+        _jwt = jwtService,
+        _storage = audioStorage;
 
   final MusicRepository _repo;
   final JwtService _jwt;
+  final AudioFileStorage _storage;
+  int _trackSeq = 100;
 
   Router get router {
     final r = Router();
@@ -29,11 +37,13 @@ class ApiRouter {
       return _ok({'status': 'ok', 'service': 'dream-music-server'});
     });
 
-    // --- Auth ---
+    // --- Auth & Sessions ---
     r.post('/api/v1/auth/register', _register);
     r.post('/api/v1/auth/login', _login);
     r.post('/api/v1/auth/refresh', _refresh);
     r.post('/api/v1/auth/logout', _logout);
+    r.get('/api/v1/auth/sessions', _listSessions);
+    r.delete('/api/v1/auth/sessions', _revokeAllSessions);
 
     // --- User, Account & Settings ---
     r.get('/api/v1/users/me', _getMe);
@@ -69,10 +79,15 @@ class ApiRouter {
     r.get('/api/v1/genres/<slug>', _getGenreDetail);
     r.post('/api/v1/recognize', _recognize);
 
-    // --- Catalog, Streaming, History & Player Sync ---
+    // --- Tracks Upload, Management, Streaming & Download ---
+    r.post('/api/v1/tracks/upload', _uploadTrack);
+    r.get('/api/v1/tracks/mine', _getMyTracks);
     r.get('/api/v1/tracks/<trackId>', _getTrack);
+    r.patch('/api/v1/tracks/<trackId>', _updateTrack);
+    r.delete('/api/v1/tracks/<trackId>', _deleteTrack);
     r.get('/api/v1/tracks/<trackId>/stream', _getTrackStream);
     r.get('/api/v1/tracks/<trackId>/audio', _streamTrackAudio);
+    r.get('/api/v1/tracks/<trackId>/download', _downloadTrackFile);
     r.get('/api/v1/tracks/<trackId>/lyrics', _getTrackLyrics);
     r.post('/api/v1/tracks/<trackId>/play-events', _recordPlayEvent);
     r.get('/api/v1/history', _getListeningHistory);
@@ -112,12 +127,18 @@ class ApiRouter {
   }
 
   String? _optionalUserId(Request req) {
-    final token = _bearerToken(req);
-    if (token == null || token.isEmpty) return null;
+    final headerToken = _bearerToken(req);
+    final queryToken = req.url.queryParameters['token'];
+    final token = (headerToken != null && headerToken.isNotEmpty)
+        ? headerToken
+        : ((queryToken != null && queryToken.isNotEmpty) ? queryToken : null);
+    if (token == null) return null;
     return _jwt.verifyAndExtractUserId(token);
   }
 
-  String _effectiveUserId(Request req) => _optionalUserId(req) ?? 'usr_minhanh';
+  String _effectiveUserId(Request req) => _optionalUserId(req) ?? '';
+
+  String _hashToken(String token) => sha256.convert(utf8.encode(token)).toString();
 
   Future<Map<String, dynamic>> _readJsonBody(Request req) async {
     final raw = await req.readAsString();
@@ -131,7 +152,10 @@ class ApiRouter {
     }
   }
 
-  Future<Response> _withJson(Request req, Future<Response> Function(Map<String, dynamic> body) fn) async {
+  Future<Response> _withJson(
+    Request req,
+    Future<Response> Function(Map<String, dynamic> body) fn,
+  ) async {
     try {
       final body = await _readJsonBody(req);
       return await fn(body);
@@ -145,6 +169,7 @@ class ApiRouter {
         final password = (body['password'] as String? ?? '').trim();
         final displayName = (body['displayName'] as String? ?? 'Dream User').trim();
         final handle = (body['handle'] as String? ?? email.split('@').first).trim();
+        final deviceLabel = (body['deviceLabel'] as String? ?? 'Dream Client').trim();
 
         if (!email.contains('@') || password.length < 6 || handle.isEmpty) {
           return _error(
@@ -170,6 +195,12 @@ class ApiRouter {
         );
         final accessToken = _jwt.signUserToken(userId: user.id, email: user.email);
         final refreshToken = _jwt.signRefreshToken(userId: user.id, email: user.email);
+        await _repo.createUserSession(
+          userId: user.id,
+          refreshTokenHash: _hashToken(refreshToken),
+          deviceLabel: deviceLabel,
+          expiresAt: DateTime.now().toUtc().add(const Duration(days: 30)),
+        );
         return _ok(
           {
             'accessToken': accessToken,
@@ -183,6 +214,7 @@ class ApiRouter {
   Future<Response> _login(Request req) => _withJson(req, (body) async {
         final email = (body['email'] as String? ?? '').trim();
         final password = (body['password'] as String? ?? '').trim();
+        final deviceLabel = (body['deviceLabel'] as String? ?? 'Dream Client').trim();
 
         if (email.isEmpty || password.isEmpty) {
           return _error(400, 'INVALID_CREDENTIALS', 'Vui lòng nhập email và mật khẩu.');
@@ -201,6 +233,12 @@ class ApiRouter {
           userId: authRecord.user.id,
           email: authRecord.user.email,
         );
+        await _repo.createUserSession(
+          userId: authRecord.user.id,
+          refreshTokenHash: _hashToken(refreshToken),
+          deviceLabel: deviceLabel,
+          expiresAt: DateTime.now().toUtc().add(const Duration(days: 30)),
+        );
         return _ok({
           'accessToken': accessToken,
           'refreshToken': refreshToken,
@@ -214,7 +252,9 @@ class ApiRouter {
           return _error(400, 'MISSING_REFRESH_TOKEN', 'Thiếu refreshToken.');
         }
         final claims = _jwt.verifyToken(refreshToken, expectedType: 'refresh');
-        if (claims == null) {
+        final oldHash = _hashToken(refreshToken);
+        final sessionActive = await _repo.isUserSessionActive(oldHash);
+        if (claims == null || !sessionActive) {
           return _error(401, 'INVALID_REFRESH_TOKEN', 'Refresh token không hợp lệ hoặc đã hết hạn.');
         }
         final profile = await _repo.getUserProfile(claims.userId);
@@ -222,8 +262,15 @@ class ApiRouter {
           return _error(404, 'USER_NOT_FOUND', 'Không tìm thấy người dùng.');
         }
         _jwt.revokeToken(refreshToken);
+        await _repo.revokeUserSessionByHash(oldHash);
+
         final newAccess = _jwt.signUserToken(userId: profile.id, email: profile.email);
         final newRefresh = _jwt.signRefreshToken(userId: profile.id, email: profile.email);
+        await _repo.createUserSession(
+          userId: profile.id,
+          refreshTokenHash: _hashToken(newRefresh),
+          expiresAt: DateTime.now().toUtc().add(const Duration(days: 30)),
+        );
         return _ok({
           'accessToken': newAccess,
           'refreshToken': newRefresh,
@@ -239,9 +286,28 @@ class ApiRouter {
         final refreshToken = body['refreshToken'] as String?;
         if (refreshToken != null && refreshToken.isNotEmpty) {
           _jwt.revokeToken(refreshToken);
+          await _repo.revokeUserSessionByHash(_hashToken(refreshToken));
         }
         return _ok({'loggedOut': true});
       });
+
+  Future<Response> _listSessions(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final sessions = await _repo.listUserSessions(userId);
+    return _ok({'items': sessions.map((s) => s.toJson()).toList()});
+  }
+
+  Future<Response> _revokeAllSessions(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    await _repo.revokeAllUserSessions(userId);
+    final accessToken = _bearerToken(req);
+    if (accessToken != null && accessToken.isNotEmpty) {
+      _jwt.revokeToken(accessToken);
+    }
+    return _ok({'revokedAll': true});
+  }
 
   Future<Response> _getMe(Request req) async {
     final userId = _optionalUserId(req);
@@ -450,7 +516,9 @@ class ApiRouter {
   }
 
   Future<Response> _getNotifications(Request req) async {
-    final items = await _repo.getNotifications(_effectiveUserId(req));
+    final userId = _optionalUserId(req);
+    if (userId == null) return _ok({'items': const []});
+    final items = await _repo.getNotifications(userId);
     return _ok({'items': items.map((n) => n.toJson()).toList()});
   }
 
@@ -553,48 +621,233 @@ class ApiRouter {
         return _ok({
           'matched': true,
           'confidence': 0.96,
-          'offsetMs': 42300,
-          'track': track.toJson(),
+          'offsetMs': 12000,
+          'track': track.toJson(viewerUserId: userId),
         });
       });
 
+  // --- Upload & Per-user Audio Track Management ---
+
+  Future<Response> _uploadTrack(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+
+    final profile = await _repo.getUserProfile(userId);
+    if (profile == null) return _error(404, 'USER_NOT_FOUND', 'Không tìm thấy người dùng.');
+    final maxBytes = profile.planTier == 'plus'
+        ? LocalAudioFileStorage.maxPlusBytes
+        : LocalAudioFileStorage.maxFreeBytes;
+
+    final rawContentType = req.headers['content-type'];
+    if (rawContentType == null) {
+      return _error(400, 'INVALID_CONTENT_TYPE', 'Yêu cầu multipart/form-data.');
+    }
+    final mediaType = MediaType.parse(rawContentType);
+    if (mediaType.mimeType != 'multipart/form-data') {
+      return _error(400, 'INVALID_CONTENT_TYPE', 'Yêu cầu multipart/form-data.');
+    }
+    final boundary = mediaType.parameters['boundary'];
+    if (boundary == null || boundary.isEmpty) {
+      return _error(400, 'MISSING_BOUNDARY', 'Thiếu boundary trong multipart/form-data.');
+    }
+
+    final fields = <String, String>{};
+    String? originalFilename;
+    String? partContentType;
+    final fileBytesBuilder = BytesBuilder(copy: false);
+    var hasFilePart = false;
+
+    final parts = MimeMultipartTransformer(boundary).bind(req.read());
+    await for (final part in parts) {
+      final disposition = part.headers['content-disposition'] ?? '';
+      final nameMatch = RegExp(r'name="([^"]+)"').firstMatch(disposition);
+      final fieldName = nameMatch?.group(1) ?? '';
+      final filenameMatch = RegExp(r'filename="([^"]*)"').firstMatch(disposition);
+      final filename = filenameMatch?.group(1);
+
+      if (fieldName == 'file' || (filename != null && filename.isNotEmpty)) {
+        hasFilePart = true;
+        originalFilename = filename ?? 'audio.mp3';
+        partContentType = part.headers['content-type'];
+        await for (final chunk in part) {
+          if (fileBytesBuilder.length + chunk.length > maxBytes) {
+            return _error(
+              413,
+              'FILE_TOO_LARGE',
+              'Dung lượng file vượt quá giới hạn (${maxBytes ~/ (1024 * 1024)} MB).',
+            );
+          }
+          fileBytesBuilder.add(chunk);
+        }
+      } else if (fieldName.isNotEmpty) {
+        fields[fieldName] = await utf8.decodeStream(part);
+      }
+    }
+
+    final fileBytes = fileBytesBuilder.takeBytes();
+    if (!hasFilePart || fileBytes.isEmpty) {
+      return _error(400, 'EMPTY_FILE', 'Vui lòng chọn file âm thanh hợp lệ.');
+    }
+
+    final format = LocalAudioFileStorage.detectFormat(
+      filename: originalFilename ?? '',
+      headerMimeType: partContentType,
+    );
+    if (format == null) {
+      return _error(
+        400,
+        'UNSUPPORTED_FORMAT',
+        'Định dạng không hỗ trợ. Chỉ hỗ trợ .mp3, .wav, .m4a, .aac, .flac, .ogg.',
+      );
+    }
+
+    final rawName = (originalFilename ?? 'Bai hat moi').replaceAll(RegExp(r'\.[^.]+$'), '');
+    final title = (fields['title'] ?? '').trim().isNotEmpty
+        ? fields['title']!.trim()
+        : rawName;
+    final artistName = (fields['artistName'] ?? '').trim().isNotEmpty
+        ? fields['artistName']!.trim()
+        : profile.displayName;
+    final albumTitle = (fields['albumTitle'] ?? '').trim().isNotEmpty
+        ? fields['albumTitle']!.trim()
+        : 'Tải lên cá nhân';
+    final genreSlug = (fields['genreSlug'] ?? '').trim().isNotEmpty
+        ? fields['genreSlug']!.trim()
+        : 'indie-viet';
+    final visibilityRaw = (fields['visibility'] ?? 'private').trim().toLowerCase();
+    final visibility = (visibilityRaw == 'public') ? 'public' : 'private';
+    final durationMs = int.tryParse(fields['durationMs'] ?? '') ?? 180000;
+    final moodRaw = (fields['moodTags'] ?? 'for_you').trim();
+    final moodTags = moodRaw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    final trackId = 'trk_${DateTime.now().microsecondsSinceEpoch}_${++_trackSeq}';
+    final saved = await _storage.saveAudioBytes(
+      userId: userId,
+      trackId: trackId,
+      extension: format.extension,
+      mimeType: format.mimeType,
+      bytes: fileBytes,
+    );
+
+    final track = await _repo.createUploadedTrack(
+      trackId: trackId,
+      ownerUserId: userId,
+      title: title,
+      artistName: artistName,
+      albumTitle: albumTitle,
+      durationMs: durationMs,
+      filePath: saved.relativePath,
+      originalFilename: originalFilename ?? '$trackId.${format.extension}',
+      mimeType: saved.mimeType,
+      fileSizeBytes: saved.sizeBytes,
+      visibility: visibility,
+      genreSlug: genreSlug,
+      moodTags: moodTags.isEmpty ? const ['for_you'] : moodTags,
+    );
+
+    return _ok(track.toJson(viewerUserId: userId), statusCode: 201);
+  }
+
+  Future<Response> _getMyTracks(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final tracks = await _repo.getUserUploadedTracks(userId);
+    return _ok({
+      'items': tracks.map((t) => t.toJson(viewerUserId: userId)).toList(),
+    });
+  }
+
   Future<Response> _getTrack(Request req, String trackId) async {
-    final track = await _repo.getTrack(_effectiveUserId(req), trackId);
+    final userId = _optionalUserId(req);
+    final track = await _repo.getTrack(userId, trackId);
     if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
-    return _ok(track.toJson());
+    return _ok(track.toJson(viewerUserId: userId));
+  }
+
+  Future<Response> _updateTrack(Request req, String trackId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final visibility = body['visibility'] as String?;
+      if (visibility != null && visibility != 'private' && visibility != 'public') {
+        return _error(400, 'INVALID_VISIBILITY', 'Chế độ hiển thị phải là private hoặc public.');
+      }
+      final res = await _repo.updateTrackMetadata(
+        userId: userId,
+        trackId: trackId,
+        title: body['title'] as String?,
+        artistName: body['artistName'] as String?,
+        albumTitle: body['albumTitle'] as String?,
+        visibility: visibility,
+        genreSlug: body['genreSlug'] as String?,
+      );
+      return switch (res.status) {
+        MutationStatus.ok => _ok(res.track!.toJson(viewerUserId: userId)),
+        MutationStatus.forbidden =>
+          _error(403, 'FORBIDDEN', 'Bạn không có quyền chỉnh sửa bài hát này.'),
+        MutationStatus.notFound || MutationStatus.conflict =>
+          _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.'),
+      };
+    });
+  }
+
+  Future<Response> _deleteTrack(Request req, String trackId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final res = await _repo.deleteUploadedTrack(userId, trackId);
+    if (res.status == MutationStatus.ok && res.track != null) {
+      await _storage.deleteFile(res.track!.filePath);
+      return _ok({'deleted': true, 'trackId': trackId});
+    }
+    if (res.status == MutationStatus.forbidden) {
+      return _error(403, 'FORBIDDEN', 'Bạn không có quyền xóa bài hát này.');
+    }
+    return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
   }
 
   Future<Response> _getTrackStream(Request req, String trackId) async {
-    final userId = _effectiveUserId(req);
+    final userId = _optionalUserId(req);
     final track = await _repo.getTrack(userId, trackId);
     if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
 
-    final profile = await _repo.getUserProfile(userId);
+    final profile = userId != null ? await _repo.getUserProfile(userId) : null;
     final requestedQuality = req.url.queryParameters['quality'] ?? 'auto';
     final isPlus = profile?.planTier == 'plus';
     final grantedQuality = (requestedQuality == 'lossless' && !isPlus)
         ? 'high'
         : (requestedQuality == 'auto' ? (isPlus ? 'lossless' : 'high') : requestedQuality);
 
+    final streamToken = _bearerToken(req) ??
+        (profile != null ? _jwt.signUserToken(userId: profile.id, email: profile.email) : '');
+    final tokenSuffix = streamToken.isNotEmpty ? '?token=$streamToken' : '';
+
     final origin = req.requestedUri.origin;
     return _ok({
       'trackId': track.id,
       'grantedQuality': grantedQuality,
-      'format': 'wav_http_range',
-      'streamUrl': '$origin/api/v1/tracks/${track.id}/audio',
+      'format': track.mimeType,
+      'streamUrl': '$origin/api/v1/tracks/${track.id}/audio$tokenSuffix',
+      'downloadUrl': '$origin/api/v1/tracks/${track.id}/download$tokenSuffix',
       'bitratesKbps': isPlus ? [160, 320, 1411] : [96, 160, 256],
       'expiresAt': DateTime.now().toUtc().add(const Duration(hours: 2)).toIso8601String(),
     });
   }
 
   Future<Response> _streamTrackAudio(Request req, String trackId) async {
-    final track = await _repo.getTrack(_effectiveUserId(req), trackId);
+    final userId = _optionalUserId(req);
+    final track = await _repo.getTrack(userId, trackId);
     if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
 
-    final bytes = WavAudioGenerator.generateTrackWav(trackId, seconds: 12);
-    final totalLength = bytes.length;
-    final rangeHeader = req.headers['range'];
+    final totalLength = await _storage.getFileLength(track.filePath);
+    if (totalLength == null || totalLength <= 0) {
+      return _error(404, 'AUDIO_FILE_MISSING', 'File âm thanh không tồn tại trên hệ thống.');
+    }
 
+    final rangeHeader = req.headers['range'];
     if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
       final rangeSpec = rangeHeader.substring(6).split('-');
       final start = int.tryParse(rangeSpec[0]) ?? 0;
@@ -603,13 +856,13 @@ class ApiRouter {
           : totalLength - 1;
       final clampedStart = start.clamp(0, totalLength - 1);
       final clampedEnd = end.clamp(clampedStart, totalLength - 1);
-      final slice = bytes.sublist(clampedStart, clampedEnd + 1);
+      final slice = await _storage.readRange(track.filePath, clampedStart, clampedEnd);
 
       return Response(
         206,
         body: slice,
         headers: {
-          'content-type': 'audio/wav',
+          'content-type': track.mimeType,
           'accept-ranges': 'bytes',
           'content-range': 'bytes $clampedStart-$clampedEnd/$totalLength',
           'content-length': '${slice.length}',
@@ -617,18 +870,48 @@ class ApiRouter {
       );
     }
 
+    final allBytes = await _storage.readRange(track.filePath, 0, totalLength - 1);
     return Response.ok(
-      bytes,
+      allBytes,
       headers: {
-        'content-type': 'audio/wav',
+        'content-type': track.mimeType,
         'accept-ranges': 'bytes',
         'content-length': '$totalLength',
       },
     );
   }
 
+  Future<Response> _downloadTrackFile(Request req, String trackId) async {
+    final userId = _optionalUserId(req);
+    final track = await _repo.getTrack(userId, trackId);
+    if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
+
+    final totalLength = await _storage.getFileLength(track.filePath);
+    if (totalLength == null || totalLength <= 0) {
+      return _error(404, 'AUDIO_FILE_MISSING', 'File âm thanh không tồn tại trên hệ thống.');
+    }
+
+    if (userId != null && userId.isNotEmpty) {
+      await _repo.setTrackDownloaded(userId, trackId, true);
+    }
+
+    final safeFilename = (track.originalFilename.isNotEmpty
+            ? track.originalFilename
+            : '${track.title}.mp3')
+        .replaceAll('"', '');
+    final allBytes = await _storage.readRange(track.filePath, 0, totalLength - 1);
+    return Response.ok(
+      allBytes,
+      headers: {
+        'content-type': track.mimeType,
+        'content-length': '$totalLength',
+        'content-disposition': 'attachment; filename="$safeFilename"',
+      },
+    );
+  }
+
   Future<Response> _getTrackLyrics(Request req, String trackId) async {
-    final track = await _repo.getTrack(_effectiveUserId(req), trackId);
+    final track = await _repo.getTrack(_optionalUserId(req), trackId);
     if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
     final lyrics = await _repo.getTrackLyrics(trackId);
     return _ok({'trackId': trackId, 'lines': lyrics.map((l) => l.toJson()).toList()});
@@ -728,7 +1011,7 @@ class ApiRouter {
     final userId = _optionalUserId(req);
     if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
     final tracks = await _repo.getLikedTracks(userId);
-    return _ok({'items': tracks.map((t) => t.toJson()).toList()});
+    return _ok({'items': tracks.map((t) => t.toJson(viewerUserId: userId)).toList()});
   }
 
   Future<Response> _likeTrack(Request req, String trackId) async {
@@ -751,7 +1034,7 @@ class ApiRouter {
     final userId = _optionalUserId(req);
     if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
     final tracks = await _repo.getDownloadedTracks(userId);
-    return _ok({'items': tracks.map((t) => t.toJson()).toList()});
+    return _ok({'items': tracks.map((t) => t.toJson(viewerUserId: userId)).toList()});
   }
 
   Future<Response> _authorizeDownload(Request req, String trackId) async {
@@ -759,11 +1042,13 @@ class ApiRouter {
     if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
     final ok = await _repo.setTrackDownloaded(userId, trackId, true);
     if (!ok) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
+    final token = _bearerToken(req) ?? '';
+    final suffix = token.isNotEmpty ? '?token=$token' : '';
     final origin = req.requestedUri.origin;
     return _ok({
       'trackId': trackId,
       'isDownloaded': true,
-      'downloadUrl': '$origin/api/v1/tracks/$trackId/audio',
+      'downloadUrl': '$origin/api/v1/tracks/$trackId/download$suffix',
     });
   }
 

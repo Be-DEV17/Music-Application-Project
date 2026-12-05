@@ -9,6 +9,7 @@ Future<void> main() async {
   final databaseUrl = env['DATABASE_URL'] ??
       'postgres://dream:dream_secret_password@localhost:5432/dream_music?sslmode=disable';
   final jwtSecret = env['JWT_SECRET'] ?? 'dream_dev_jwt_secret_2026';
+  final storageDir = env['STORAGE_DIR'] ?? './storage/audio';
 
   late final MusicRepository repository;
   if (dbDriver == 'postgres') {
@@ -20,12 +21,19 @@ Future<void> main() async {
     repository = InMemoryMusicRepository();
   }
 
+  final audioStorage = LocalAudioFileStorage(baseDir: storageDir);
+  await Directory(storageDir).create(recursive: true);
+
   final jwtService = JwtService(secret: jwtSecret);
   final handler = createDreamServerHandler(
     repository: repository,
     jwtService: jwtService,
+    audioStorage: audioStorage,
   );
 
   final server = await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
-  print('Dream Music HTTP Server listening on http://${server.address.host}:${server.port}');
+  print(
+    'Dream Music HTTP Server listening on http://${server.address.host}:${server.port} '
+    '(storage: $storageDir)',
+  );
 }

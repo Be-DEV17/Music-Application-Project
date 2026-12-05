@@ -321,9 +321,13 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                         ),
                         IconButton(
                           key: Key('collection_download_${track.id}'),
-                          tooltip: track.isDownloaded ? 'Gỡ tải xuống' : 'Tải xuống',
+                          tooltip: track.isDownloaded ? 'Gỡ tải xuống' : 'Tải file về máy',
                           onPressed: () async {
-                            await widget.controller.toggleTrackDownload(track);
+                            if (track.isDownloaded) {
+                              await widget.controller.toggleTrackDownload(track);
+                            } else {
+                              await widget.controller.downloadTrackToDevice(track);
+                            }
                             await _reload();
                           },
                           icon: Icon(

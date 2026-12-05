@@ -66,7 +66,13 @@ class FullPlayerSheet extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    onPressed: controller.toggleDownloadCurrentTrack,
+                    onPressed: () async {
+                      if (track.isDownloaded) {
+                        await controller.toggleDownloadCurrentTrack();
+                      } else {
+                        await controller.downloadTrackToDevice(track);
+                      }
+                    },
                     icon: Icon(
                       track.isDownloaded ? Icons.download_done_rounded : Icons.download_rounded,
                       color: track.isDownloaded ? DreamColors.lime : Colors.white70,

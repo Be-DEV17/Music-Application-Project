@@ -22,6 +22,16 @@ class PlaylistMutationResult {
   final PlaylistItem? playlist;
 }
 
+class TrackMutationResult {
+  const TrackMutationResult({
+    required this.status,
+    this.track,
+  });
+
+  final MutationStatus status;
+  final TrackItem? track;
+}
+
 class PaymentOrderMutationResult {
   const PaymentOrderMutationResult({
     required this.status,
@@ -66,6 +76,18 @@ abstract class MusicRepository {
   });
   Future<UserProfile?> upgradeToPlus(String userId, {String planCode = 'dream_plus_monthly'});
   Future<UserProfile?> cancelSubscription(String userId);
+
+  // --- Account Sessions (PostgreSQL user_sessions) ---
+  Future<UserSessionItem> createUserSession({
+    required String userId,
+    required String refreshTokenHash,
+    String deviceLabel = 'Dream Client',
+    required DateTime expiresAt,
+  });
+  Future<bool> isUserSessionActive(String refreshTokenHash);
+  Future<void> revokeUserSessionByHash(String refreshTokenHash);
+  Future<void> revokeAllUserSessions(String userId);
+  Future<List<UserSessionItem>> listUserSessions(String userId);
   Future<PaymentOrder?> createQrPaymentOrder({
     required String userId,
     required String planCode,
@@ -110,8 +132,34 @@ abstract class MusicRepository {
   Future<void> clearSearchHistory(String userId);
   Future<TrackItem?> recognizeAudioSample(String userId, {String? hint});
 
-  // --- Catalog, Streaming, History & Player Sync ---
-  Future<TrackItem?> getTrack(String userId, String trackId);
+  // --- Catalog, Upload, Streaming, History & Player Sync ---
+  Future<TrackItem?> getTrack(String? userId, String trackId);
+  Future<List<TrackItem>> getUserUploadedTracks(String userId);
+  Future<TrackItem> createUploadedTrack({
+    required String trackId,
+    required String ownerUserId,
+    required String title,
+    required String artistName,
+    required String albumTitle,
+    required int durationMs,
+    required String filePath,
+    required String originalFilename,
+    required String mimeType,
+    required int fileSizeBytes,
+    required String visibility,
+    required String genreSlug,
+    required List<String> moodTags,
+  });
+  Future<TrackMutationResult> updateTrackMetadata({
+    required String userId,
+    required String trackId,
+    String? title,
+    String? artistName,
+    String? albumTitle,
+    String? visibility,
+    String? genreSlug,
+  });
+  Future<TrackMutationResult> deleteUploadedTrack(String userId, String trackId);
   Future<List<LyricLine>> getTrackLyrics(String trackId);
   Future<void> recordPlayEvent({
     required String userId,

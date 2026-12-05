@@ -1,0 +1,293 @@
+import 'package:material_ui/material_ui.dart';
+import '../state/dream_app_controller.dart';
+import '../theme/dream_theme.dart';
+
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key, required this.controller});
+
+  final DreamAppController controller;
+
+  @override
+  State<AuthScreen> createState() => _AuthScreenState();
+}
+
+class _AuthScreenState extends State<AuthScreen> {
+  bool _isRegisterMode = false;
+  final _emailCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _handleCtrl = TextEditingController();
+  String? _localError;
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    _nameCtrl.dispose();
+    _handleCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() => _localError = null);
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text.trim();
+    if (email.isEmpty || password.length < 6) {
+      setState(() => _localError = 'Vui lòng nhập email và mật khẩu (>= 6 ký tự).');
+      return;
+    }
+
+    try {
+      if (_isRegisterMode) {
+        await widget.controller.registerAccount(
+          email: email,
+          password: password,
+          displayName: _nameCtrl.text.trim().isEmpty ? 'Dream User' : _nameCtrl.text.trim(),
+          handle: _handleCtrl.text.trim().isEmpty
+              ? email.split('@').first
+              : _handleCtrl.text.trim(),
+        );
+      } else {
+        await widget.controller.loginWithEmail(email, password);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _localError = e.toString().replaceFirst('DreamApiException', '').trim());
+      }
+    }
+  }
+
+  Future<void> _loginDemo() async {
+    setState(() => _localError = null);
+    try {
+      await widget.controller.loginWithEmail('minhanh@dreammusic.app', 'dream2026');
+    } catch (e) {
+      if (mounted) setState(() => _localError = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = widget.controller.isLoading;
+
+    return Scaffold(
+      backgroundColor: DreamColors.background,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: DreamColors.lime,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      'DREAM MUSIC 2026',
+                      style: TextStyle(
+                        color: DreamColors.ink,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Dream',
+                    style: TextStyle(
+                      fontSize: 38,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -1.2,
+                      color: DreamColors.ink,
+                    ),
+                  ),
+                  const Text(
+                    'Kho nhạc cá nhân của riêng bạn.',
+                    style: TextStyle(fontSize: 14.5, color: DreamColors.muted),
+                  ),
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      _TabButton(
+                        label: 'Đăng nhập',
+                        active: !_isRegisterMode,
+                        onTap: () => setState(() => _isRegisterMode = false),
+                      ),
+                      const SizedBox(width: 10),
+                      _TabButton(
+                        key: const Key('auth_register_tab'),
+                        label: 'Đăng ký',
+                        active: _isRegisterMode,
+                        onTap: () => setState(() => _isRegisterMode = true),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  if (_isRegisterMode) ...[
+                    _AuthField(
+                      key: const Key('auth_name_field'),
+                      controller: _nameCtrl,
+                      label: 'Tên hiển thị',
+                      hint: 'Ví dụ: Minh Anh',
+                    ),
+                    const SizedBox(height: 12),
+                    _AuthField(
+                      key: const Key('auth_handle_field'),
+                      controller: _handleCtrl,
+                      label: 'Handle (@tên)',
+                      hint: 'minhanh.mo',
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  _AuthField(
+                    key: const Key('auth_email_field'),
+                    controller: _emailCtrl,
+                    label: 'Email',
+                    hint: 'you@dreammusic.app',
+                  ),
+                  const SizedBox(height: 12),
+                  _AuthField(
+                    key: const Key('auth_password_field'),
+                    controller: _passwordCtrl,
+                    label: 'Mật khẩu',
+                    hint: 'Ít nhất 6 ký tự',
+                    obscure: true,
+                  ),
+                  if (_localError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _localError!,
+                      style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      key: const Key('auth_submit_btn'),
+                      onPressed: busy ? null : _submit,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DreamColors.ink,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                        elevation: 0,
+                      ),
+                      child: busy
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : Text(
+                              _isRegisterMode ? 'Tạo tài khoản' : 'Đăng nhập',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton(
+                      key: const Key('auth_demo_login_btn'),
+                      onPressed: busy ? null : _loginDemo,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DreamColors.ink,
+                        side: const BorderSide(color: DreamColors.border),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text(
+                        'Vào nhanh tài khoản Minh Anh',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabButton extends StatelessWidget {
+  const _TabButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? DreamColors.lime : DreamColors.surfaceSoft,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              color: DreamColors.ink,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AuthField extends StatelessWidget {
+  const _AuthField({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.hint,
+    this.obscure = false,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final String hint;
+  final bool obscure;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      obscureText: obscure,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        filled: true,
+        fillColor: DreamColors.surface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: DreamColors.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: DreamColors.border),
+        ),
+      ),
+    );
+  }
+}

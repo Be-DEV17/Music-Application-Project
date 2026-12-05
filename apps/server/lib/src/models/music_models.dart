@@ -126,15 +126,29 @@ class TrackItem {
     required this.isDownloaded,
     required this.lyrics,
     this.albumId = '',
+    this.ownerUserId = '',
+    this.filePath = '',
+    this.originalFilename = '',
+    this.mimeType = 'audio/mpeg',
+    this.fileSizeBytes = 0,
+    this.visibility = 'private',
+    this.createdAt = '',
   });
 
   final String id;
+  final String ownerUserId;
   final String title;
   final String artistId;
   final String artistName;
   final String albumId;
   final String albumTitle;
   final int durationMs;
+  final String filePath;
+  final String originalFilename;
+  final String mimeType;
+  final int fileSizeBytes;
+  final String visibility;
+  final String createdAt;
   final String coverUrl;
   final String genreSlug;
   final List<String> moodTags;
@@ -144,41 +158,88 @@ class TrackItem {
   final List<LyricLine> lyrics;
 
   TrackItem copyWith({
+    String? title,
+    String? artistName,
+    String? albumTitle,
+    String? genreSlug,
+    List<String>? moodTags,
+    String? visibility,
     bool? isLiked,
     bool? isDownloaded,
     int? playCount,
   }) =>
       TrackItem(
         id: id,
-        title: title,
+        ownerUserId: ownerUserId,
+        title: title ?? this.title,
         artistId: artistId,
-        artistName: artistName,
+        artistName: artistName ?? this.artistName,
         albumId: albumId,
-        albumTitle: albumTitle,
+        albumTitle: albumTitle ?? this.albumTitle,
         durationMs: durationMs,
+        filePath: filePath,
+        originalFilename: originalFilename,
+        mimeType: mimeType,
+        fileSizeBytes: fileSizeBytes,
+        visibility: visibility ?? this.visibility,
+        createdAt: createdAt,
         coverUrl: coverUrl,
-        genreSlug: genreSlug,
-        moodTags: moodTags,
+        genreSlug: genreSlug ?? this.genreSlug,
+        moodTags: moodTags ?? this.moodTags,
         playCount: playCount ?? this.playCount,
         isLiked: isLiked ?? this.isLiked,
         isDownloaded: isDownloaded ?? this.isDownloaded,
         lyrics: lyrics,
       );
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({String? viewerUserId}) => {
         'id': id,
+        'ownerUserId': ownerUserId,
+        'isOwner': viewerUserId != null && ownerUserId == viewerUserId,
         'title': title,
         'artistId': artistId,
         'artistName': artistName,
         'albumId': albumId,
         'albumTitle': albumTitle,
         'durationMs': durationMs,
+        'originalFilename': originalFilename,
+        'mimeType': mimeType,
+        'fileSizeBytes': fileSizeBytes,
+        'visibility': visibility,
+        'createdAt': createdAt,
         'coverUrl': coverUrl,
         'genreSlug': genreSlug,
         'moodTags': moodTags,
         'playCount': playCount,
         'isLiked': isLiked,
         'isDownloaded': isDownloaded,
+      };
+}
+
+class UserSessionItem {
+  const UserSessionItem({
+    required this.id,
+    required this.userId,
+    required this.deviceLabel,
+    required this.revoked,
+    required this.expiresAt,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String deviceLabel;
+  final bool revoked;
+  final String expiresAt;
+  final String createdAt;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'deviceLabel': deviceLabel,
+        'revoked': revoked,
+        'expiresAt': expiresAt,
+        'createdAt': createdAt,
       };
 }
 
@@ -403,27 +464,29 @@ class ListeningHistoryEntry {
 class DiscoverPayload {
   const DiscoverPayload({
     required this.moods,
-    required this.heroMix,
+    this.heroMix,
     required this.tasteMatches,
     required this.featuredTracks,
   });
 
   final List<MoodChip> moods;
-  final PlaylistItem heroMix;
+  final PlaylistItem? heroMix;
   final List<PlaylistItem> tasteMatches;
   final List<TrackItem> featuredTracks;
 
   Map<String, dynamic> toJson() => {
         'moods': moods.map((m) => m.toJson()).toList(),
-        'heroMix': {
-          'id': heroMix.id,
-          'tag': heroMix.badgeLabel,
-          'title': heroMix.title,
-          'subtitle': heroMix.description,
-          'coverUrl': heroMix.coverUrl,
-          'targetType': 'playlist',
-          'targetId': heroMix.id,
-        },
+        'heroMix': heroMix == null
+            ? null
+            : {
+                'id': heroMix!.id,
+                'tag': heroMix!.badgeLabel,
+                'title': heroMix!.title,
+                'subtitle': heroMix!.description,
+                'coverUrl': heroMix!.coverUrl,
+                'targetType': 'playlist',
+                'targetId': heroMix!.id,
+              },
         'tasteMatches': tasteMatches.map((p) => p.toJson()).toList(),
         'featuredTracks': featuredTracks.map((t) => t.toJson()).toList(),
       };

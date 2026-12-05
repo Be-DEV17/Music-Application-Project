@@ -27,6 +27,7 @@ class DreamApiClient {
   final String baseUrl;
   final http.Client _client;
   String? accessToken;
+  String? refreshToken;
 
   Map<String, String> get _headers => {
         'content-type': 'application/json; charset=utf-8',
@@ -51,6 +52,28 @@ class DreamApiClient {
     return decoded['data'] as Map<String, dynamic>;
   }
 
+  Future<DreamUser> register({
+    required String email,
+    required String password,
+    required String displayName,
+    required String handle,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/auth/register'),
+      headers: _headers,
+      body: jsonEncode({
+        'email': email,
+        'password': password,
+        'displayName': displayName,
+        'handle': handle,
+      }),
+    );
+    final data = _unwrap(res);
+    accessToken = data['accessToken'] as String?;
+    refreshToken = data['refreshToken'] as String?;
+    return DreamUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
   Future<DreamUser> login({
     required String email,
     required String password,
@@ -62,7 +85,21 @@ class DreamApiClient {
     );
     final data = _unwrap(res);
     accessToken = data['accessToken'] as String?;
+    refreshToken = data['refreshToken'] as String?;
     return DreamUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<void> logout() async {
+    try {
+      await _client.post(
+        _uri('/api/v1/auth/logout'),
+        headers: _headers,
+        body: jsonEncode({'refreshToken': ?refreshToken}),
+      );
+    } finally {
+      accessToken = null;
+      refreshToken = null;
+    }
   }
 
   Future<DreamUser> getProfile() async {
@@ -181,7 +218,85 @@ class DreamApiClient {
     return trackMap == null ? null : DreamTrack.fromJson(trackMap);
   }
 
-  Future<({String streamUrl, String grantedQuality})> getTrackStream(
+  Future<DreamTrack> uploadTrack({
+    required List<int> bytes,
+    required String filename,
+    required String title,
+    required String artistName,
+    required String albumTitle,
+    required String genreSlug,
+    required String visibility,
+    int durationMs = 180000,
+  }) async {
+    final req = http.MultipartRequest('POST', _uri('/api/v1/tracks/upload'));
+    if (accessToken != null) {
+      req.headers['authorization'] = 'Bearer $accessToken';
+    }
+    req.fields['title'] = title;
+    req.fields['artistName'] = artistName;
+    req.fields['albumTitle'] = albumTitle;
+    req.fields['genreSlug'] = genreSlug;
+    req.fields['visibility'] = visibility;
+    req.fields['durationMs'] = '$durationMs';
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    );
+
+    final streamed = await _client.send(req);
+    final res = await http.Response.fromStream(streamed);
+    return DreamTrack.fromJson(_unwrap(res));
+  }
+
+  Future<List<DreamTrack>> getMyUploadedTracks() async {
+    final res = await _client.get(_uri('/api/v1/tracks/mine'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<DreamTrack> updateTrackMetadata(
+    String trackId, {
+    String? title,
+    String? artistName,
+    String? visibility,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/tracks/$trackId'),
+      headers: _headers,
+      body: jsonEncode({
+        'title': ?title,
+        'artistName': ?artistName,
+        'visibility': ?visibility,
+      }),
+    );
+    return DreamTrack.fromJson(_unwrap(res));
+  }
+
+  Future<void> deleteUploadedTrack(String trackId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/tracks/$trackId'),
+      headers: _headers,
+    );
+    _unwrap(res);
+  }
+
+  Future<List<int>> downloadTrackBytes(String trackId) async {
+    final res = await _client.get(
+      _uri('/api/v1/tracks/$trackId/download'),
+      headers: _headers,
+    );
+    if (res.statusCode >= 400) {
+      throw DreamApiException(
+        'Không thể tải file (${res.statusCode})',
+        statusCode: res.statusCode,
+      );
+    }
+    return res.bodyBytes;
+  }
+
+  Future<({String streamUrl, String downloadUrl, String grantedQuality})> getTrackStream(
     String trackId, {
     String quality = 'auto',
   }) async {
@@ -192,6 +307,7 @@ class DreamApiClient {
     final data = _unwrap(res);
     return (
       streamUrl: data['streamUrl'] as String? ?? '',
+      downloadUrl: data['downloadUrl'] as String? ?? '',
       grantedQuality: data['grantedQuality'] as String? ?? 'high',
     );
   }

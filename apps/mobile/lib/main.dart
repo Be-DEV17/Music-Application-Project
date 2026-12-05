@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'screens/auth_screen.dart';
 import 'screens/discover_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/profile_screen.dart';
@@ -41,7 +42,15 @@ class _DreamMusicAppState extends State<DreamMusicApp> {
       title: 'Dream Music',
       debugShowCheckedModeBanner: false,
       theme: buildDreamTheme(),
-      home: DreamHomeShell(controller: widget.controller),
+      home: AnimatedBuilder(
+        animation: widget.controller,
+        builder: (context, _) {
+          if (!widget.controller.isAuthenticated) {
+            return AuthScreen(controller: widget.controller);
+          }
+          return DreamHomeShell(controller: widget.controller);
+        },
+      ),
     );
   }
 }
@@ -53,80 +62,75 @@ class DreamHomeShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
-        final screens = [
-          DiscoverScreen(controller: controller),
-          SearchScreen(controller: controller),
-          LibraryScreen(controller: controller),
-          ProfileScreen(controller: controller),
-        ];
+    final screens = [
+      DiscoverScreen(controller: controller),
+      SearchScreen(controller: controller),
+      LibraryScreen(controller: controller),
+      ProfileScreen(controller: controller),
+    ];
 
-        return Scaffold(
-          backgroundColor: DreamColors.background,
-          body: Stack(
-            children: [
-              IndexedStack(
-                index: controller.currentTabIndex,
-                children: screens,
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    MiniPlayerBar(controller: controller),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: DreamColors.surface,
-                        border: Border(
-                          top: BorderSide(color: DreamColors.border.withValues(alpha: 0.8)),
-                        ),
-                      ),
-                      child: BottomNavigationBar(
-                        currentIndex: controller.currentTabIndex,
-                        onTap: controller.setTab,
-                        type: BottomNavigationBarType.fixed,
-                        backgroundColor: DreamColors.surface,
-                        elevation: 0,
-                        selectedItemColor: DreamColors.ink,
-                        unselectedItemColor: DreamColors.muted,
-                        selectedFontSize: 11.5,
-                        unselectedFontSize: 11.5,
-                        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
-                        items: const [
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.home_outlined),
-                            activeIcon: Icon(Icons.home_rounded),
-                            label: 'Khám phá',
-                          ),
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.search_rounded),
-                            label: 'Tìm kiếm',
-                          ),
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.library_music_outlined),
-                            activeIcon: Icon(Icons.library_music_rounded),
-                            label: 'Thư viện',
-                          ),
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.person_outline_rounded),
-                            activeIcon: Icon(Icons.person_rounded),
-                            label: 'Cá nhân',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+    return Scaffold(
+      backgroundColor: DreamColors.background,
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: controller.currentTabIndex,
+            children: screens,
           ),
-        );
-      },
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MiniPlayerBar(controller: controller),
+                Container(
+                  decoration: BoxDecoration(
+                    color: DreamColors.surface,
+                    border: Border(
+                      top: BorderSide(color: DreamColors.border.withValues(alpha: 0.8)),
+                    ),
+                  ),
+                  child: BottomNavigationBar(
+                    currentIndex: controller.currentTabIndex,
+                    onTap: controller.setTab,
+                    type: BottomNavigationBarType.fixed,
+                    backgroundColor: DreamColors.surface,
+                    elevation: 0,
+                    selectedItemColor: DreamColors.ink,
+                    unselectedItemColor: DreamColors.muted,
+                    selectedFontSize: 11.5,
+                    unselectedFontSize: 11.5,
+                    selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
+                    items: const [
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.home_outlined),
+                        activeIcon: Icon(Icons.home_rounded),
+                        label: 'Khám phá',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.search_rounded),
+                        label: 'Tìm kiếm',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.library_music_outlined),
+                        activeIcon: Icon(Icons.library_music_rounded),
+                        label: 'Thư viện',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.person_outline_rounded),
+                        activeIcon: Icon(Icons.person_rounded),
+                        label: 'Cá nhân',
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

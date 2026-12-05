@@ -209,14 +209,19 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        plan.name,
-                        style: TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w800,
-                          color: isSelected ? Colors.white : DreamColors.ink,
+                      Expanded(
+                        child: Text(
+                          plan.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: isSelected ? Colors.white : DreamColors.ink,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       if (plan.badge.isNotEmpty)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -412,12 +417,17 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                       ),
                     ),
                   ),
-                  Text(
-                    'Hết hạn sau ${_formatCountdown(_remainingSeconds)}',
-                    style: const TextStyle(
-                      color: DreamColors.lime,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Hết hạn sau ${_formatCountdown(_remainingSeconds)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: DreamColors.lime,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -591,29 +601,38 @@ class _InfoRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(fontSize: 13, color: DreamColors.muted)),
-          Row(
-            children: [
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: DreamColors.ink,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Flexible(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: DreamColors.ink,
+                    ),
+                  ),
                 ),
-              ),
-              if (copyable) ...[
-                const SizedBox(width: 6),
-                GestureDetector(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: value));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Đã sao chép: $value')),
-                    );
-                  },
-                  child: const Icon(Icons.copy_rounded, size: 15, color: DreamColors.muted),
-                ),
+                if (copyable) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: value));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Đã sao chép: $value')),
+                      );
+                    },
+                    child: const Icon(Icons.copy_rounded, size: 15, color: DreamColors.muted),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ],
       ),

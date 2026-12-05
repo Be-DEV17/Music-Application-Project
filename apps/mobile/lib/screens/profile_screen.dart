@@ -113,25 +113,28 @@ class ProfileScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Cá nhân',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -1.0,
-                        color: DreamColors.ink,
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Cá nhân',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -1.0,
+                          color: DreamColors.ink,
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Thế giới âm nhạc của riêng bạn.',
-                      style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
-                    ),
-                  ],
+                      SizedBox(height: 2),
+                      Text(
+                        'Thế giới âm nhạc của riêng bạn.',
+                        style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   width: 40,
                   height: 40,
@@ -222,23 +225,30 @@ class ProfileScreen extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Dream.plus',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
+                      const Expanded(
+                        child: Text(
+                          'Dream.plus',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                      Text(
-                        user.isPlus ? 'ĐANG HOẠT ĐỘNG' : 'NGHE TRỌN CẢM XÚC',
-                        style: TextStyle(
-                          color: user.isPlus
-                              ? DreamColors.lime
-                              : Colors.white.withValues(alpha: 0.55),
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          user.isPlus ? 'ĐANG HOẠT ĐỘNG' : 'NGHE TRỌN CẢM XÚC',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: user.isPlus
+                                ? DreamColors.lime
+                                : Colors.white.withValues(alpha: 0.55),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                          ),
                         ),
                       ),
                     ],
@@ -308,6 +318,24 @@ class ProfileScreen extends StatelessWidget {
               title: 'Trợ giúp & phản hồi',
               trailingText: '',
               onTap: () {},
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: OutlinedButton.icon(
+                key: const Key('logout_btn'),
+                onPressed: controller.logout,
+                icon: const Icon(Icons.logout_rounded, size: 18, color: Colors.redAccent),
+                label: const Text(
+                  'Đăng xuất / Đổi tài khoản',
+                  style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: DreamColors.border),
+                  shape: const StadiumBorder(),
+                ),
+              ),
             ),
           ],
         ),

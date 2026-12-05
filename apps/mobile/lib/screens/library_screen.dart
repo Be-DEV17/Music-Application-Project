@@ -5,6 +5,7 @@ import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
 import 'library_collection_screen.dart';
 import 'playlist_detail_screen.dart';
+import 'upload_track_screen.dart';
 
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key, required this.controller});
@@ -161,6 +162,28 @@ class LibraryScreen extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: const BoxDecoration(
+                    color: DreamColors.surfaceSoft,
+                    shape: BoxShape.circle,
+                  ),
+                  child: IconButton(
+                    key: const Key('upload_audio_btn'),
+                    tooltip: 'Tải nhạc lên',
+                    padding: EdgeInsets.zero,
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => UploadTrackScreen(controller: controller),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.upload_rounded, color: DreamColors.ink, size: 20),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: const BoxDecoration(
                     color: DreamColors.lime,
                     shape: BoxShape.circle,
                   ),
@@ -282,14 +305,19 @@ class LibraryScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Playlist của bạn',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w800,
-                      color: DreamColors.ink,
+                  const Expanded(
+                    child: Text(
+                      'Playlist của bạn',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: DreamColors.ink,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   GestureDetector(
                     onTap: controller.cycleLibrarySort,
                     child: Row(
@@ -310,7 +338,7 @@ class LibraryScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              ...lib.playlists.map(
+                  ...lib.playlists.map(
                 (playlist) => InkWell(
                   key: Key('playlist_row_${playlist.id}'),
                   borderRadius: BorderRadius.circular(14),
@@ -374,6 +402,120 @@ class LibraryScreen extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Nhạc đã tải lên',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: DreamColors.ink,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => UploadTrackScreen(controller: controller),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Tải file lên'),
+                  ),
+                ],
+              ),
+              if (controller.myUploadedTracks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Bạn chưa tải lên file nhạc nào.',
+                    style: TextStyle(color: DreamColors.muted, fontSize: 13),
+                  ),
+                )
+              else
+                ...controller.myUploadedTracks.map(
+                  (track) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Material(
+                      color: DreamColors.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: const BorderSide(color: DreamColors.border),
+                      ),
+                      child: ListTile(
+                        key: Key('uploaded_track_${track.id}'),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        leading: DreamArtwork(
+                          seed: track.id,
+                          imageUrl: track.coverUrl,
+                          width: 46,
+                          height: 46,
+                          borderRadius: 10,
+                        ),
+                        title: Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '${track.artistName} • ${track.visibility == "public" ? "Công khai" : "Riêng tư"}',
+                          style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: track.visibility == 'public'
+                                  ? 'Chuyển sang Riêng tư'
+                                  : 'Chuyển sang Công khai',
+                              icon: Icon(
+                                track.visibility == 'public'
+                                    ? Icons.public_rounded
+                                    : Icons.lock_outline_rounded,
+                                size: 20,
+                                color: DreamColors.ink,
+                              ),
+                              onPressed: () => controller.toggleTrackVisibility(track),
+                            ),
+                            IconButton(
+                              key: Key('download_file_${track.id}'),
+                              tooltip: 'Tải file về máy',
+                              icon: const Icon(Icons.download_rounded, size: 20, color: DreamColors.ink),
+                              onPressed: () async {
+                                final path = await controller.downloadTrackToDevice(track);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Đã tải file: $path')),
+                                );
+                              },
+                            ),
+                            IconButton(
+                              key: Key('delete_track_${track.id}'),
+                              tooltip: 'Xóa bài hát',
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  size: 20, color: Colors.redAccent),
+                              onPressed: () => controller.deleteUploadedTrack(track.id),
+                            ),
+                          ],
+                        ),
+                        onTap: () => controller.playTrack(
+                          track,
+                          newQueue: controller.myUploadedTracks,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ],
         ),

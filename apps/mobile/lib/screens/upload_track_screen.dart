@@ -1,0 +1,351 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import '../state/dream_app_controller.dart';
+import '../theme/dream_theme.dart';
+
+class UploadTrackScreen extends StatefulWidget {
+  const UploadTrackScreen({super.key, required this.controller});
+
+  final DreamAppController controller;
+
+  @override
+  State<UploadTrackScreen> createState() => _UploadTrackScreenState();
+}
+
+class _UploadTrackScreenState extends State<UploadTrackScreen> {
+  final _titleCtrl = TextEditingController();
+  final _artistCtrl = TextEditingController();
+  final _albumCtrl = TextEditingController(text: 'Tải lên cá nhân');
+
+  List<int>? _pickedBytes;
+  String? _pickedFilename;
+  String _genreSlug = 'indie-viet';
+  String _visibility = 'private';
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _artistCtrl.text = widget.controller.user?.displayName ?? '';
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _artistCtrl.dispose();
+    _albumCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickAudioFile() async {
+    setState(() => _error = null);
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'],
+      withData: true,
+    );
+    if (res == null || res.files.isEmpty) return;
+    final picked = res.files.first;
+    final bytes = picked.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      setState(() => _error = 'Không đọc được dữ liệu file âm thanh.');
+      return;
+    }
+    setState(() {
+      _pickedBytes = bytes;
+      _pickedFilename = picked.name;
+      if (_titleCtrl.text.trim().isEmpty) {
+        _titleCtrl.text = picked.name.replaceAll(RegExp(r'\.[^.]+$'), '');
+      }
+    });
+  }
+
+  Future<void> _submitUpload() async {
+    if (_pickedBytes == null || _pickedFilename == null) {
+      setState(() => _error = 'Vui lòng chọn file nhạc (.mp3, .wav, .m4a, .flac, .ogg).');
+      return;
+    }
+    setState(() => _error = null);
+    try {
+      final track = await widget.controller.uploadTrackFile(
+        bytes: _pickedBytes!,
+        filename: _pickedFilename!,
+        title: _titleCtrl.text.trim().isEmpty ? _pickedFilename! : _titleCtrl.text.trim(),
+        artistName: _artistCtrl.text.trim().isEmpty
+            ? (widget.controller.user?.displayName ?? 'Nghệ sĩ')
+            : _artistCtrl.text.trim(),
+        albumTitle: _albumCtrl.text.trim().isEmpty ? 'Tải lên cá nhân' : _albumCtrl.text.trim(),
+        genreSlug: _genreSlug,
+        visibility: _visibility,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Đã tải lên "${track.title}" thành công!')),
+      );
+      Navigator.of(context).pop(track);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  String _formatSize(int bytes) {
+    final mb = bytes / (1024 * 1024);
+    if (mb >= 1) return '${mb.toStringAsFixed(2)} MB';
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPlus = widget.controller.user?.isPlus ?? false;
+    final maxLabel = isPlus ? '100 MB (Dream.plus)' : '50 MB (Free)';
+
+    return Scaffold(
+      backgroundColor: DreamColors.background,
+      appBar: AppBar(
+        backgroundColor: DreamColors.background,
+        elevation: 0,
+        leading: const BackButton(color: DreamColors.ink),
+        title: const Text(
+          'Tải nhạc lên',
+          style: TextStyle(color: DreamColors.ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: AnimatedBuilder(
+        animation: widget.controller,
+        builder: (context, _) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  key: const Key('pick_audio_file_btn'),
+                  onTap: widget.controller.isUploading ? null : _pickAudioFile,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: DreamColors.darkCard,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: const BoxDecoration(
+                            color: DreamColors.lime,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.upload_file_rounded, color: DreamColors.ink, size: 28),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _pickedFilename ?? 'Chọn file nhạc từ thiết bị',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _pickedBytes != null
+                              ? 'Dung lượng: ${_formatSize(_pickedBytes!.length)}'
+                              : 'Hỗ trợ MP3, WAV, M4A, AAC, FLAC, OGG • Tối đa $maxLabel',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.72),
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                TextField(
+                  key: const Key('upload_title_input'),
+                  controller: _titleCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Tên bài hát',
+                    filled: true,
+                    fillColor: DreamColors.surface,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('upload_artist_input'),
+                  controller: _artistCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Nghệ sĩ',
+                    filled: true,
+                    fillColor: DreamColors.surface,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _albumCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Album',
+                    filled: true,
+                    fillColor: DreamColors.surface,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Thể loại',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: const [
+                    ('indie-viet', 'Indie Việt'),
+                    ('rnb-soul', 'R&B / Soul'),
+                    ('v-pop', 'V-Pop'),
+                    ('chill-lofi', 'Chill / Lo-fi'),
+                  ].map((g) {
+                    return ChoiceChip(
+                      label: Text(g.$2),
+                      selected: _genreSlug == g.$1,
+                      showCheckmark: false,
+                      selectedColor: DreamColors.ink,
+                      backgroundColor: DreamColors.surfaceSoft,
+                      labelStyle: TextStyle(
+                        color: _genreSlug == g.$1 ? Colors.white : DreamColors.ink,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      onSelected: (_) => setState(() => _genreSlug = g.$1),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Quyền hiển thị',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _VisibilityCard(
+                      key: const Key('visibility_private_btn'),
+                      title: 'Riêng tư (Private)',
+                      subtitle: 'Chỉ mình bạn nghe',
+                      icon: Icons.lock_outline_rounded,
+                      selected: _visibility == 'private',
+                      onTap: () => setState(() => _visibility = 'private'),
+                    ),
+                    const SizedBox(width: 10),
+                    _VisibilityCard(
+                      key: const Key('visibility_public_btn'),
+                      title: 'Công khai (Public)',
+                      subtitle: 'Mọi user đều nghe được',
+                      icon: Icons.public_rounded,
+                      selected: _visibility == 'public',
+                      onTap: () => setState(() => _visibility = 'public'),
+                    ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 14),
+                  Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                ],
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    key: const Key('submit_upload_track_btn'),
+                    onPressed: widget.controller.isUploading ? null : _submitUpload,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DreamColors.lime,
+                      foregroundColor: DreamColors.ink,
+                      shape: const StadiumBorder(),
+                      elevation: 0,
+                    ),
+                    child: widget.controller.isUploading
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text(
+                            'Tải lên & Lưu bài hát',
+                            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _VisibilityCard extends StatelessWidget {
+  const _VisibilityCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: selected ? DreamColors.ink : DreamColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected ? DreamColors.lime : DreamColors.border,
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: selected ? DreamColors.lime : DreamColors.ink, size: 20),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: selected ? Colors.white : DreamColors.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: selected ? Colors.white70 : DreamColors.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

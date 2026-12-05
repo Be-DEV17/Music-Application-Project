@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  refresh_token_hash TEXT UNIQUE NOT NULL,
+  device_label TEXT NOT NULL DEFAULT 'Dream Client',
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS artists (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -31,16 +41,24 @@ CREATE TABLE IF NOT EXISTS albums (
 
 CREATE TABLE IF NOT EXISTS tracks (
   id TEXT PRIMARY KEY,
+  owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
   album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
-  duration_ms INT NOT NULL,
-  audio_path TEXT NOT NULL,
+  artist_name TEXT NOT NULL DEFAULT 'Nghệ sĩ',
+  album_title TEXT NOT NULL DEFAULT 'Tải lên cá nhân',
+  duration_ms INT NOT NULL DEFAULT 0,
+  audio_path TEXT NOT NULL DEFAULT '',
+  original_filename TEXT NOT NULL DEFAULT '',
+  mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
+  file_size_bytes BIGINT NOT NULL DEFAULT 0,
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
   cover_url TEXT NOT NULL DEFAULT '',
   lyrics_synced JSONB NOT NULL DEFAULT '[]'::jsonb,
   play_count BIGINT NOT NULL DEFAULT 0,
   is_explicit BOOLEAN NOT NULL DEFAULT FALSE,
   mood_tags TEXT[] NOT NULL DEFAULT ARRAY['for_you'],
-  genre_slug TEXT NOT NULL DEFAULT 'indie-viet'
+  genre_slug TEXT NOT NULL DEFAULT 'indie-viet',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS track_artists (
@@ -175,6 +193,8 @@ CREATE TABLE IF NOT EXISTS player_states (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre_slug);
+CREATE INDEX IF NOT EXISTS idx_tracks_owner ON tracks(owner_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked);
 CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id);
 CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, searched_at DESC);
 CREATE INDEX IF NOT EXISTS idx_listening_history_user ON listening_history(user_id, played_at DESC);
