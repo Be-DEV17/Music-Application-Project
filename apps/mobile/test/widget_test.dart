@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 http.Client _buildMockHttpClient() {
   var isPlus = false;
+  var jamendoConfigured = false;
   var displayName = 'Minh Anh';
   var handle = 'minhanh.mo';
   var avatarUrl = '';
@@ -140,6 +141,64 @@ http.Client _buildMockHttpClient() {
     }
     if (path == '/api/v1/search') {
       return ok({'tracks': hydratedTracks(), 'playlists': playlists});
+    }
+    if (path == '/api/v1/catalog/global' && request.method == 'GET') {
+      final jamTracks = jamendoConfigured
+          ? [
+              {
+                'id': 'jam_1848357',
+                'ownerUserId': 'jamendo_cc',
+                'isOwner': false,
+                'title': 'mañana será tarde',
+                'artistName': 'fankel',
+                'albumTitle': 'Jamendo Global',
+                'durationMs': 272000,
+                'coverUrl': '',
+                'genreSlug': 'global-cc',
+                'originalFilename': 'jamendo_1848357.mp3',
+                'mimeType': 'audio/mpeg',
+                'fileSizeBytes': 0,
+                'visibility': 'public',
+                'isLiked': false,
+                'isDownloaded': false,
+                'sourceType': 'jamendo',
+                'externalStreamUrl': 'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+              },
+            ]
+          : <Map<String, dynamic>>[];
+      return ok({
+        'configured': jamendoConfigured,
+        'provider': 'jamendo',
+        'items': jamTracks,
+      });
+    }
+    if (path == '/api/v1/catalog/global/config' && request.method == 'POST') {
+      jamendoConfigured = true;
+      return ok({
+        'configured': true,
+        'provider': 'jamendo',
+        'items': [
+          {
+            'id': 'jam_1848357',
+            'ownerUserId': 'jamendo_cc',
+            'isOwner': false,
+            'title': 'mañana será tarde',
+            'artistName': 'fankel',
+            'albumTitle': 'Jamendo Global',
+            'durationMs': 272000,
+            'coverUrl': '',
+            'genreSlug': 'global-cc',
+            'originalFilename': 'jamendo_1848357.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'jamendo',
+            'externalStreamUrl': 'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+          },
+        ],
+      });
     }
     if (path == '/api/v1/tracks/upload' && request.method == 'POST') {
       final seq = tracks.length + 1;
@@ -475,6 +534,21 @@ void main() {
     await tester.tap(find.byKey(Key('discover_track_${uploaded.id}')));
     await tester.pumpAndSettle();
     expect(controller.isPlaying, isTrue);
+
+    // 3b. Connect Jamendo Global Catalog on Discover & play full CC track
+    await tester.ensureVisible(find.byKey(const Key('jamendo_client_id_input')));
+    await tester.enterText(find.byKey(const Key('jamendo_client_id_input')), 'demo_id');
+    await tester.ensureVisible(find.byKey(const Key('jamendo_connect_btn')));
+    await tester.tap(find.byKey(const Key('jamendo_connect_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('global_track_jam_1848357')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('global_track_jam_1848357')));
+    await tester.tap(find.byKey(const Key('global_track_jam_1848357')));
+    await tester.pumpAndSettle();
+    expect(
+      controller.currentStreamUrl,
+      'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+    );
 
     // 4. Library tab -> create playlist, add uploaded track, open Liked
     final epochsBeforeTabSwitch = List<int>.from(controller.tabRefreshEpochs);

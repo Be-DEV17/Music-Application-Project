@@ -150,6 +150,8 @@ class DreamTrack {
     this.mimeType = 'audio/mpeg',
     this.fileSizeBytes = 0,
     this.visibility = 'private',
+    this.sourceType = 'upload',
+    this.externalStreamUrl = '',
   });
 
   final String id;
@@ -167,6 +169,8 @@ class DreamTrack {
   final String visibility;
   final bool isLiked;
   final bool isDownloaded;
+  final String sourceType;
+  final String externalStreamUrl;
 
   DreamTrack copyWith({
     bool? isLiked,
@@ -191,6 +195,8 @@ class DreamTrack {
       visibility: visibility ?? this.visibility,
       isLiked: isLiked ?? this.isLiked,
       isDownloaded: isDownloaded ?? this.isDownloaded,
+      sourceType: sourceType,
+      externalStreamUrl: externalStreamUrl,
     );
   }
 
@@ -211,6 +217,8 @@ class DreamTrack {
       visibility: json['visibility'] as String? ?? 'private',
       isLiked: json['isLiked'] as bool? ?? false,
       isDownloaded: json['isDownloaded'] as bool? ?? false,
+      sourceType: json['sourceType'] as String? ?? 'upload',
+      externalStreamUrl: json['externalStreamUrl'] as String? ?? '',
     );
   }
 }

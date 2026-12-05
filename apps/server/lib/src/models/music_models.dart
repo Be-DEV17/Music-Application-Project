@@ -133,6 +133,8 @@ class TrackItem {
     this.fileSizeBytes = 0,
     this.visibility = 'private',
     this.createdAt = '',
+    this.sourceType = 'upload',
+    this.externalStreamUrl = '',
   });
 
   final String id;
@@ -156,6 +158,8 @@ class TrackItem {
   final bool isLiked;
   final bool isDownloaded;
   final List<LyricLine> lyrics;
+  final String sourceType;
+  final String externalStreamUrl;
 
   TrackItem copyWith({
     String? title,
@@ -190,6 +194,8 @@ class TrackItem {
         isLiked: isLiked ?? this.isLiked,
         isDownloaded: isDownloaded ?? this.isDownloaded,
         lyrics: lyrics,
+        sourceType: sourceType,
+        externalStreamUrl: externalStreamUrl,
       );
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
@@ -213,6 +219,8 @@ class TrackItem {
         'playCount': playCount,
         'isLiked': isLiked,
         'isDownloaded': isDownloaded,
+        'sourceType': sourceType,
+        'externalStreamUrl': externalStreamUrl,
       };
 }
 

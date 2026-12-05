@@ -9,6 +9,7 @@ import '../auth/jwt_service.dart';
 import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import '../repositories/music_repository.dart';
+import '../services/jamendo_catalog_service.dart';
 import '../storage/audio_file_storage.dart';
 
 class _InvalidJsonException implements Exception {
@@ -21,13 +22,16 @@ class ApiRouter {
     required MusicRepository repository,
     required JwtService jwtService,
     required AudioFileStorage audioStorage,
+    JamendoCatalogService? jamendoService,
   })  : _repo = repository,
         _jwt = jwtService,
-        _storage = audioStorage;
+        _storage = audioStorage,
+        _jamendo = jamendoService ?? JamendoCatalogService();
 
   final MusicRepository _repo;
   final JwtService _jwt;
   final AudioFileStorage _storage;
+  final JamendoCatalogService _jamendo;
   int _trackSeq = 100;
 
   Router get router {
@@ -66,6 +70,8 @@ class ApiRouter {
     r.get('/api/v1/discover', _getDiscover);
     r.get('/api/v1/discover/moods', _getDiscoverMoods);
     r.get('/api/v1/discover/for-you', _getForYou);
+    r.get('/api/v1/catalog/global', _getGlobalCatalog);
+    r.post('/api/v1/catalog/global/config', _configureGlobalCatalog);
     r.get('/api/v1/notifications', _getNotifications);
     r.patch('/api/v1/notifications/read', _markNotificationsRead);
 
@@ -1324,6 +1330,72 @@ class ApiRouter {
           result.errorMessage ?? 'Không tìm thấy phòng nghe hoặc bài hát.',
         ),
     };
+  }
+
+  Future<Response> _getGlobalCatalog(Request req) async {
+    final query = req.url.queryParameters['q'] ?? '';
+    final tag = req.url.queryParameters['tag'] ?? 'all';
+    final overrideId = req.url.queryParameters['clientId'];
+    final effectiveConfigured =
+        (overrideId != null && overrideId.trim().isNotEmpty) || _jamendo.isConfigured;
+    if (!effectiveConfigured) {
+      return _ok({
+        'configured': false,
+        'provider': 'jamendo',
+        'items': const <Map<String, dynamic>>[],
+        'message':
+            'Chưa cấu hình Jamendo Client ID. Tạo miễn phí tại developer.jamendo.com rồi nhập vào bên dưới.',
+      });
+    }
+    try {
+      final res = await _jamendo.fetchTracks(
+        query: query,
+        tag: tag,
+        overrideClientId: overrideId,
+      );
+      if (res.errorMessage != null) {
+        return _error(400, 'JAMENDO_ERROR', res.errorMessage!);
+      }
+      return _ok({
+        'configured': true,
+        'provider': 'jamendo',
+        'items': res.tracks.map((t) => t.toJson()).toList(),
+      });
+    } catch (e) {
+      return _error(502, 'JAMENDO_UNREACHABLE', 'Không thể kết nối Jamendo API: $e');
+    }
+  }
+
+  Future<Response> _configureGlobalCatalog(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final newId = (body['clientId'] as String? ?? '').trim();
+      if (newId.isEmpty) {
+        _jamendo.setClientId('');
+        return _ok({'configured': false, 'provider': 'jamendo', 'items': const []});
+      }
+      final previous = _jamendo.clientId;
+      try {
+        final testRes = await _jamendo.fetchTracks(
+          limit: 12,
+          overrideClientId: newId,
+        );
+        if (testRes.errorMessage != null) {
+          _jamendo.setClientId(previous);
+          return _error(400, 'INVALID_JAMENDO_CLIENT_ID', testRes.errorMessage!);
+        }
+        _jamendo.setClientId(newId);
+        return _ok({
+          'configured': true,
+          'provider': 'jamendo',
+          'items': testRes.tracks.map((t) => t.toJson()).toList(),
+        });
+      } catch (e) {
+        _jamendo.setClientId(previous);
+        return _error(502, 'JAMENDO_UNREACHABLE', 'Không kết nối được Jamendo: $e');
+      }
+    });
   }
 
   Response _ok(dynamic data, {int statusCode = 200}) {

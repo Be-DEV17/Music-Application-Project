@@ -10,6 +10,7 @@ Future<void> main() async {
       'postgres://dream:dream_secret_password@localhost:5432/dream_music?sslmode=disable';
   final jwtSecret = env['JWT_SECRET'] ?? 'dream_dev_jwt_secret_2026';
   final storageDir = env['STORAGE_DIR'] ?? './storage/audio';
+  final jamendoClientId = env['JAMENDO_CLIENT_ID'] ?? '';
 
   late final MusicRepository repository;
   if (dbDriver == 'postgres') {
@@ -25,10 +26,12 @@ Future<void> main() async {
   await Directory(storageDir).create(recursive: true);
 
   final jwtService = JwtService(secret: jwtSecret);
+  final jamendoService = JamendoCatalogService(initialClientId: jamendoClientId);
   final handler = createDreamServerHandler(
     repository: repository,
     jwtService: jwtService,
     audioStorage: audioStorage,
+    jamendoService: jamendoService,
   );
 
   final server = await shelf_io.serve(handler, InternetAddress.anyIPv4, port);

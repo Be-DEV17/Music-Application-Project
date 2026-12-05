@@ -168,7 +168,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
-              if (c.searchTracks.isEmpty && c.searchPlaylists.isEmpty)
+              if (c.searchTracks.isEmpty &&
+                  c.searchPlaylists.isEmpty &&
+                  c.globalSearchTracks.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
                   child: Text('Không tìm thấy kết quả phù hợp.', style: TextStyle(color: DreamColors.muted)),
@@ -178,10 +180,28 @@ class _SearchScreenState extends State<SearchScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: DreamArtwork(seed: t.id, imageUrl: t.coverUrl, width: 48, height: 48, borderRadius: 10),
                   title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${t.artistName} • Bài hát', style: const TextStyle(color: DreamColors.muted)),
+                  subtitle: Text('${t.artistName} • Bài hát của bạn', style: const TextStyle(color: DreamColors.muted)),
                   onTap: () => c.playTrack(t),
                 ),
               ),
+              if (c.globalSearchTracks.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Kho toàn cầu (Jamendo CC)',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                ...c.globalSearchTracks.map(
+                  (t) => ListTile(
+                    key: Key('global_search_${t.id}'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: DreamArtwork(seed: t.id, imageUrl: t.coverUrl, width: 48, height: 48, borderRadius: 10),
+                    title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text('${t.artistName} • Full Track CC', style: const TextStyle(color: DreamColors.muted)),
+                    onTap: () => c.playTrack(t, newQueue: c.globalSearchTracks),
+                  ),
+                ),
+              ],
               ...c.searchPlaylists.map(
                 (p) => ListTile(
                   contentPadding: EdgeInsets.zero,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:dream_server/dream_server.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 
@@ -30,10 +31,44 @@ void main() {
     storage = LocalAudioFileStorage(baseDir: tempStorageDir.path);
     repo = InMemoryMusicRepository();
     jwt = JwtService(secret: 'test_secret_key_2026');
+    final jamendoMock = JamendoCatalogService(
+      httpClient: MockClient((request) async {
+        final cid = request.url.queryParameters['client_id'] ?? '';
+        if (cid == 'bad_id') {
+          return http.Response(
+            jsonEncode({
+              'headers': {'status': 'failed', 'error_message': 'Invalid client_id'},
+              'results': const [],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'headers': {'status': 'success', 'code': 0, 'results_count': 1},
+            'results': [
+              {
+                'id': '1848357',
+                'name': 'mañana será tarde',
+                'duration': 272,
+                'artist_id': '421168',
+                'artist_name': 'fankel',
+                'album_id': '368084',
+                'album_name': 'mañana será tarde',
+                'image': 'https://usercontent.jamendo.com?id=368084',
+                'audio': 'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
     final handler = createDreamServerHandler(
       repository: repo,
       jwtService: jwt,
       audioStorage: storage,
+      jamendoService: jamendoMock,
     );
     server = await shelf_io.serve(handler, InternetAddress.loopbackIPv4, 0);
     baseUrl = 'http://127.0.0.1:${server.port}';
@@ -608,6 +643,51 @@ void main() {
     await http.post(
       Uri.parse('$baseUrl/api/v1/rooms/$roomId/leave'),
       headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+  });
+
+  test('Jamendo global catalog proxy configures client_id and maps full CC tracks', () async {
+    final user = await loginSeedUser();
+    final headers = {
+      'authorization': 'Bearer ${user.accessToken}',
+      'content-type': 'application/json',
+    };
+
+    // Unconfigured returns configured=false cleanly
+    final unconf = await http.get(
+      Uri.parse('$baseUrl/api/v1/catalog/global'),
+      headers: headers,
+    );
+    expect(unconf.statusCode, 200);
+    expect(
+      ((jsonDecode(unconf.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['configured'],
+      isFalse,
+    );
+
+    // Invalid Client ID rejected cleanly
+    final badCfg = await http.post(
+      Uri.parse('$baseUrl/api/v1/catalog/global/config'),
+      headers: headers,
+      body: jsonEncode({'clientId': 'bad_id'}),
+    );
+    expect(badCfg.statusCode, 400);
+
+    // Valid Client ID returns full-track Jamendo items
+    final okCfg = await http.post(
+      Uri.parse('$baseUrl/api/v1/catalog/global/config'),
+      headers: headers,
+      body: jsonEncode({'clientId': 'demo_jamendo_id'}),
+    );
+    expect(okCfg.statusCode, 200);
+    final cfgData =
+        (jsonDecode(okCfg.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(cfgData['configured'], isTrue);
+    final items = cfgData['items'] as List;
+    expect(items.length, 1);
+    expect((items.first as Map<String, dynamic>)['sourceType'], 'jamendo');
+    expect(
+      (items.first as Map<String, dynamic>)['externalStreamUrl'],
+      'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
     );
   });
 }

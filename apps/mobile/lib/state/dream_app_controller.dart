@@ -48,8 +48,16 @@ class DreamAppController extends ChangeNotifier {
 
   String searchQuery = '';
   List<DreamTrack> searchTracks = const [];
+  List<DreamTrack> globalSearchTracks = const [];
   List<DreamPlaylist> searchPlaylists = const [];
   DreamTrack? recognizedTrack;
+
+  // Global Jamendo CC catalog state
+  bool isJamendoConfigured = false;
+  bool isGlobalLoading = false;
+  String? jamendoMessage;
+  String selectedGlobalTag = 'all';
+  List<DreamTrack> globalTracks = const [];
 
   // Real Audio Player state
   DreamTrack? currentTrack;
@@ -183,7 +191,11 @@ class DreamAppController extends ChangeNotifier {
     _lastSyncedRoomPlaying = null;
     recentSearches = const [];
     searchTracks = const [];
+    globalSearchTracks = const [];
     searchPlaylists = const [];
+    globalTracks = const [];
+    isJamendoConfigured = false;
+    jamendoMessage = null;
     activeQrOrder = null;
     currentTabIndex = 0;
     notifyListeners();
@@ -214,6 +226,12 @@ class DreamAppController extends ChangeNotifier {
     } catch (_) {
       availableRooms = const [];
     }
+    try {
+      final global = await api.getGlobalCatalog(tag: selectedGlobalTag);
+      isJamendoConfigured = global.configured;
+      globalTracks = global.items;
+      jamendoMessage = global.message;
+    } catch (_) {}
 
     final tracks = discoverData?.featuredTracks ?? const [];
     if (tracks.isNotEmpty) {
@@ -242,6 +260,10 @@ class DreamAppController extends ChangeNotifier {
         final searchRes = await api.search(searchQuery);
         searchTracks = searchRes.tracks;
         searchPlaylists = searchRes.playlists;
+        if (isJamendoConfigured) {
+          final globalRes = await api.getGlobalCatalog(query: searchQuery);
+          globalSearchTracks = globalRes.items;
+        }
       }
       if (activeRoom != null) {
         final latest = await api.getRoom(activeRoom!.id);
@@ -262,6 +284,7 @@ class DreamAppController extends ChangeNotifier {
       if (prevIndex == 1 || index == 1) {
         searchQuery = '';
         searchTracks = const [];
+        globalSearchTracks = const [];
         searchPlaylists = const [];
       }
       for (var i = 0; i < tabRefreshEpochs.length; i++) {
@@ -305,17 +328,25 @@ class DreamAppController extends ChangeNotifier {
 
     if (isConnected) {
       try {
-        final stream = await api.getTrackStream(
-          track.id,
-          quality: user?.audioQuality ?? 'auto',
-        );
-        if (seq != _playRequestSeq || _isDisposed) return;
-        currentStreamUrl = stream.streamUrl;
-        grantedQuality = stream.grantedQuality;
-        currentLyrics = await api.getTrackLyrics(track.id);
-        if (seq != _playRequestSeq || _isDisposed) return;
-        if (stream.streamUrl.isNotEmpty) {
-          await audioPlayer.setUrlAndPlay(stream.streamUrl);
+        if (track.externalStreamUrl.isNotEmpty) {
+          currentStreamUrl = track.externalStreamUrl;
+          grantedQuality = 'MP3 • Jamendo CC';
+          currentLyrics = const [];
+          if (seq != _playRequestSeq || _isDisposed) return;
+          await audioPlayer.setUrlAndPlay(track.externalStreamUrl);
+        } else {
+          final stream = await api.getTrackStream(
+            track.id,
+            quality: user?.audioQuality ?? 'auto',
+          );
+          if (seq != _playRequestSeq || _isDisposed) return;
+          currentStreamUrl = stream.streamUrl;
+          grantedQuality = stream.grantedQuality;
+          currentLyrics = await api.getTrackLyrics(track.id);
+          if (seq != _playRequestSeq || _isDisposed) return;
+          if (stream.streamUrl.isNotEmpty) {
+            await audioPlayer.setUrlAndPlay(stream.streamUrl);
+          }
         }
       } catch (_) {}
     }
@@ -590,6 +621,7 @@ class DreamAppController extends ChangeNotifier {
     searchQuery = query;
     if (query.trim().isEmpty) {
       searchTracks = const [];
+      globalSearchTracks = const [];
       searchPlaylists = const [];
       notifyListeners();
       return;
@@ -600,8 +632,46 @@ class DreamAppController extends ChangeNotifier {
       final res = await api.search(query);
       searchTracks = res.tracks;
       searchPlaylists = res.playlists;
+      if (isJamendoConfigured) {
+        try {
+          final globalRes = await api.getGlobalCatalog(query: query);
+          globalSearchTracks = globalRes.items;
+        } catch (_) {}
+      }
       notifyListeners();
     } catch (_) {}
+  }
+
+  Future<void> loadGlobalCatalog({String? tag}) async {
+    if (tag != null) selectedGlobalTag = tag;
+    isGlobalLoading = true;
+    notifyListeners();
+    try {
+      final res = await api.getGlobalCatalog(tag: selectedGlobalTag);
+      isJamendoConfigured = res.configured;
+      globalTracks = res.items;
+      jamendoMessage = res.message;
+    } catch (e) {
+      jamendoMessage = e.toString();
+    } finally {
+      isGlobalLoading = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> configureJamendoClientId(String clientId) async {
+    isGlobalLoading = true;
+    jamendoMessage = null;
+    notifyListeners();
+    try {
+      final res = await api.configureJamendoClientId(clientId);
+      isJamendoConfigured = res.configured;
+      globalTracks = res.items;
+      selectedGlobalTag = 'all';
+    } finally {
+      isGlobalLoading = false;
+      if (!_isDisposed) notifyListeners();
+    }
   }
 
   Future<void> deleteRecentSearch(String historyId) async {

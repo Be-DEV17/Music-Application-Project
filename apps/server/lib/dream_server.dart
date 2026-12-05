@@ -5,4 +5,5 @@ export 'src/repositories/music_repository.dart';
 export 'src/repositories/postgres_music_repository.dart';
 export 'src/routes/api_router.dart';
 export 'src/server_app.dart';
+export 'src/services/jamendo_catalog_service.dart';
 export 'src/storage/audio_file_storage.dart';

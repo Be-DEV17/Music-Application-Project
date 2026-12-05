@@ -661,4 +661,44 @@ class DreamApiClient {
     );
     return DreamListeningRoom.fromJson(_unwrap(res));
   }
+
+  Future<({bool configured, List<DreamTrack> items, String? message})> getGlobalCatalog({
+    String query = '',
+    String tag = 'all',
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/global', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (tag.trim().isNotEmpty) 'tag': tag.trim(),
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (
+      configured: data['configured'] as bool? ?? false,
+      items: (data['items'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      message: data['message'] as String?,
+    );
+  }
+
+  Future<({bool configured, List<DreamTrack> items})> configureJamendoClientId(
+    String clientId,
+  ) async {
+    final res = await _client.post(
+      _uri('/api/v1/catalog/global/config'),
+      headers: _headers,
+      body: jsonEncode({'clientId': clientId}),
+    );
+    final data = _unwrap(res);
+    return (
+      configured: data['configured'] as bool? ?? false,
+      items: (data['items'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
 }
