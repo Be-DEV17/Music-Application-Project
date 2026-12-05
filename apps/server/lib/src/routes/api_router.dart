@@ -858,36 +858,53 @@ class ApiRouter {
       return _error(404, 'AUDIO_FILE_MISSING', 'File âm thanh không tồn tại trên hệ thống.');
     }
 
-    final rangeHeader = req.headers['range'];
-    if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
-      final rangeSpec = rangeHeader.substring(6).split('-');
-      final start = int.tryParse(rangeSpec[0]) ?? 0;
-      final end = (rangeSpec.length > 1 && rangeSpec[1].isNotEmpty)
-          ? (int.tryParse(rangeSpec[1]) ?? totalLength - 1)
-          : totalLength - 1;
-      final clampedStart = start.clamp(0, totalLength - 1);
-      final clampedEnd = end.clamp(clampedStart, totalLength - 1);
-      final slice = await _storage.readRange(track.filePath, clampedStart, clampedEnd);
-
-      return Response(
-        206,
-        body: slice,
+    if (req.method == 'HEAD') {
+      return Response.ok(
+        null,
         headers: {
           'content-type': track.mimeType,
           'accept-ranges': 'bytes',
-          'content-range': 'bytes $clampedStart-$clampedEnd/$totalLength',
-          'content-length': '${slice.length}',
+          'content-length': '$totalLength',
+          'cache-control': 'no-transform',
         },
       );
     }
 
-    final allBytes = await _storage.readRange(track.filePath, 0, totalLength - 1);
+    const maxOpenRangeChunkBytes = 2 * 1024 * 1024; // 2 MB chunk for open-ended Range requests
+    final rangeHeader = req.headers['range'];
+    if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+      final rangeSpec = rangeHeader.substring(6).split('-');
+      final start = int.tryParse(rangeSpec[0]) ?? 0;
+      final clampedStart = start.clamp(0, totalLength - 1);
+      final hasExplicitEnd = rangeSpec.length > 1 && rangeSpec[1].trim().isNotEmpty;
+      final requestedEnd = hasExplicitEnd
+          ? (int.tryParse(rangeSpec[1].trim()) ?? totalLength - 1)
+          : (clampedStart + maxOpenRangeChunkBytes - 1);
+      final clampedEnd = requestedEnd.clamp(clampedStart, totalLength - 1);
+      final contentLength = clampedEnd - clampedStart + 1;
+      final byteStream = _storage.openReadRange(track.filePath, clampedStart, clampedEnd);
+
+      return Response(
+        206,
+        body: byteStream,
+        headers: {
+          'content-type': track.mimeType,
+          'accept-ranges': 'bytes',
+          'content-range': 'bytes $clampedStart-$clampedEnd/$totalLength',
+          'content-length': '$contentLength',
+          'cache-control': 'no-transform',
+        },
+      );
+    }
+
+    final byteStream = _storage.openReadRange(track.filePath, 0, totalLength - 1);
     return Response.ok(
-      allBytes,
+      byteStream,
       headers: {
         'content-type': track.mimeType,
         'accept-ranges': 'bytes',
         'content-length': '$totalLength',
+        'cache-control': 'no-transform',
       },
     );
   }
@@ -910,12 +927,13 @@ class ApiRouter {
             ? track.originalFilename
             : '${track.title}.mp3')
         .replaceAll('"', '');
-    final allBytes = await _storage.readRange(track.filePath, 0, totalLength - 1);
+    final byteStream = _storage.openReadRange(track.filePath, 0, totalLength - 1);
     return Response.ok(
-      allBytes,
+      byteStream,
       headers: {
         'content-type': track.mimeType,
         'content-length': '$totalLength',
+        'cache-control': 'no-transform',
         'content-disposition': 'attachment; filename="$safeFilename"',
       },
     );

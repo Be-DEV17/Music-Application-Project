@@ -65,6 +65,7 @@ class DreamAppController extends ChangeNotifier {
   StreamSubscription<Duration?>? _durSub;
   StreamSubscription<bool>? _playingSub;
   Timer? _roomPollTimer;
+  int _playRequestSeq = 0;
   bool _isDisposed = false;
 
   bool get isAuthenticated => user != null;
@@ -288,6 +289,7 @@ class DreamAppController extends ChangeNotifier {
     List<DreamTrack>? newQueue,
     bool fromRoomSync = false,
   }) async {
+    final seq = ++_playRequestSeq;
     if (!fromRoomSync) {
       isSyncingWithRoom = false;
     }
@@ -307,15 +309,17 @@ class DreamAppController extends ChangeNotifier {
           track.id,
           quality: user?.audioQuality ?? 'auto',
         );
+        if (seq != _playRequestSeq || _isDisposed) return;
         currentStreamUrl = stream.streamUrl;
         grantedQuality = stream.grantedQuality;
         currentLyrics = await api.getTrackLyrics(track.id);
+        if (seq != _playRequestSeq || _isDisposed) return;
         if (stream.streamUrl.isNotEmpty) {
           await audioPlayer.setUrlAndPlay(stream.streamUrl);
         }
       } catch (_) {}
     }
-    if (!_isDisposed) notifyListeners();
+    if (!_isDisposed && seq == _playRequestSeq) notifyListeners();
   }
 
   Future<void> playPlaylistById(String playlistId) async {

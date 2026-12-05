@@ -37,6 +37,8 @@ abstract class AudioFileStorage {
 
   Future<Uint8List> readRange(String relativePath, int start, int endInclusive);
 
+  Stream<List<int>> openReadRange(String relativePath, int start, int endInclusive);
+
   Future<void> deleteFile(String relativePath);
 }
 
@@ -141,6 +143,12 @@ class LocalAudioFileStorage implements AudioFileStorage {
     } finally {
       await raf.close();
     }
+  }
+
+  @override
+  Stream<List<int>> openReadRange(String relativePath, int start, int endInclusive) {
+    final file = _resolveRelative(relativePath);
+    return file.openRead(start, endInclusive + 1);
   }
 
   @override

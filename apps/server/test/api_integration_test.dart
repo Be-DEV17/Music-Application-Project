@@ -258,6 +258,13 @@ void main() {
     final streamUrl = streamData['streamUrl'] as String;
     expect(streamData['format'], 'audio/mpeg');
 
+    final headRes = await http.head(Uri.parse(streamUrl));
+    expect(headRes.statusCode, 200);
+    expect(headRes.headers['content-length'], '4096');
+    expect(headRes.headers['accept-ranges'], 'bytes');
+    expect(headRes.headers['cache-control'], 'no-transform');
+    expect(headRes.bodyBytes, isEmpty);
+
     final rangeRes = await http.get(
       Uri.parse(streamUrl),
       headers: {'range': 'bytes=0-127'},
@@ -266,6 +273,15 @@ void main() {
     expect(rangeRes.bodyBytes, mp3Bytes.sublist(0, 128));
     expect(rangeRes.headers['content-type'], 'audio/mpeg');
     expect(rangeRes.headers['content-range'], 'bytes 0-127/4096');
+    expect(rangeRes.headers['cache-control'], 'no-transform');
+
+    final openRangeRes = await http.get(
+      Uri.parse(streamUrl),
+      headers: {'range': 'bytes=0-'},
+    );
+    expect(openRangeRes.statusCode, 206);
+    expect(openRangeRes.bodyBytes, mp3Bytes);
+    expect(openRangeRes.headers['content-range'], 'bytes 0-4095/4096');
 
     // Download file attachment & verify added to User A's downloads
     final dlRes = await http.get(

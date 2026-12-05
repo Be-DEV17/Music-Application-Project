@@ -1,3 +1,4 @@
+import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 /// Abstraction around audio playback so real devices play sound via `just_audio`
@@ -16,9 +17,31 @@ abstract class DreamAudioPlayer {
 }
 
 class RealDreamAudioPlayer implements DreamAudioPlayer {
-  RealDreamAudioPlayer() : _player = AudioPlayer();
+  RealDreamAudioPlayer()
+      : _player = AudioPlayer(
+          audioLoadConfiguration: const AudioLoadConfiguration(
+            androidLoadControl: AndroidLoadControl(
+              minBufferDuration: Duration(seconds: 30),
+              maxBufferDuration: Duration(seconds: 60),
+              bufferForPlaybackDuration: Duration(seconds: 5),
+              bufferForPlaybackAfterRebufferDuration: Duration(seconds: 8),
+              prioritizeTimeOverSizeThresholds: true,
+            ),
+          ),
+        );
 
   final AudioPlayer _player;
+  bool _sessionConfigured = false;
+  int _loadGeneration = 0;
+
+  Future<void> _ensureAudioSession() async {
+    if (_sessionConfigured) return;
+    _sessionConfigured = true;
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.music());
+    } catch (_) {}
+  }
 
   @override
   Stream<Duration> get positionStream => _player.positionStream;
@@ -31,7 +54,15 @@ class RealDreamAudioPlayer implements DreamAudioPlayer {
 
   @override
   Future<void> setUrlAndPlay(String url) async {
-    await _player.setUrl(url);
+    final gen = ++_loadGeneration;
+    await _ensureAudioSession();
+    if (gen != _loadGeneration) return;
+    await _player.stop();
+    if (gen != _loadGeneration) return;
+    await _player.setAudioSource(AudioSource.uri(Uri.parse(url)));
+    if (gen != _loadGeneration) return;
+    await _player.setVolume(1.0);
+    if (gen != _loadGeneration) return;
     await _player.play();
   }
 
