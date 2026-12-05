@@ -47,6 +47,32 @@ class DreamUser {
   }
 }
 
+class DreamUserSession {
+  const DreamUserSession({
+    required this.id,
+    required this.deviceLabel,
+    required this.revoked,
+    required this.expiresAt,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String deviceLabel;
+  final bool revoked;
+  final String expiresAt;
+  final String createdAt;
+
+  factory DreamUserSession.fromJson(Map<String, dynamic> json) {
+    return DreamUserSession(
+      id: json['id'] as String? ?? '',
+      deviceLabel: json['deviceLabel'] as String? ?? 'Dream Client',
+      revoked: json['revoked'] as bool? ?? false,
+      expiresAt: json['expiresAt'] as String? ?? '',
+      createdAt: json['createdAt'] as String? ?? '',
+    );
+  }
+}
+
 class DreamMood {
   const DreamMood({
     required this.id,

@@ -110,6 +110,7 @@ class DreamApiClient {
   Future<DreamUser> updateProfile({
     String? displayName,
     String? handle,
+    String? avatarUrl,
   }) async {
     final res = await _client.patch(
       _uri('/api/v1/users/me'),
@@ -117,9 +118,41 @@ class DreamApiClient {
       body: jsonEncode({
         'displayName': ?displayName,
         'handle': ?handle,
+        'avatarUrl': ?avatarUrl,
       }),
     );
     return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me/password'),
+      headers: _headers,
+      body: jsonEncode({
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+      }),
+    );
+    _unwrap(res);
+  }
+
+  Future<List<DreamUserSession>> getSessions() async {
+    final res = await _client.get(_uri('/api/v1/auth/sessions'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamUserSession.fromJson)
+        .toList();
+  }
+
+  Future<void> revokeAllSessions() async {
+    final res = await _client.delete(_uri('/api/v1/auth/sessions'), headers: _headers);
+    _unwrap(res);
+    accessToken = null;
+    refreshToken = null;
   }
 
   Future<DreamUser> updateSettings({

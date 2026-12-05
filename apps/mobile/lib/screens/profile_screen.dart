@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import 'account_security_screen.dart';
 import 'plus_payment_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
@@ -142,7 +143,35 @@ class ProfileScreen extends StatelessWidget {
                     color: DreamColors.surfaceSoft,
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.settings_outlined, size: 20, color: DreamColors.ink),
+                  child: IconButton(
+                    key: const Key('header_account_btn'),
+                    tooltip: 'Tài khoản & bảo mật',
+                    padding: EdgeInsets.zero,
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AccountSecurityScreen(controller: controller),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.settings_outlined, size: 20, color: DreamColors.ink),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFDECEC),
+                    shape: BoxShape.circle,
+                  ),
+                  child: IconButton(
+                    key: const Key('header_logout_btn'),
+                    tooltip: 'Đăng xuất',
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.logout,
+                    icon: const Icon(Icons.logout_rounded, size: 20, color: Colors.redAccent),
+                  ),
                 ),
               ],
             ),
@@ -176,18 +205,29 @@ class ProfileScreen extends StatelessWidget {
                         style: const TextStyle(fontSize: 13, color: DreamColors.muted),
                       ),
                       const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: DreamColors.surfaceSoft,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Text(
-                          'Chỉnh sửa hồ sơ ↗',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: DreamColors.ink,
+                      InkWell(
+                        key: const Key('edit_profile_btn'),
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => AccountSecurityScreen(controller: controller),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: DreamColors.surfaceSoft,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Text(
+                            'Chỉnh sửa hồ sơ ↗',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: DreamColors.ink,
+                            ),
                           ),
                         ),
                       ),
@@ -296,10 +336,17 @@ class ProfileScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             _SettingRow(
+              key: const Key('account_security_row'),
               icon: Icons.person_outline_rounded,
               title: 'Tài khoản & bảo mật',
-              trailingText: '',
-              onTap: () {},
+              trailingText: 'Thông tin & mật khẩu',
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AccountSecurityScreen(controller: controller),
+                  ),
+                );
+              },
             ),
             _SettingRow(
               icon: Icons.graphic_eq_rounded,
@@ -322,18 +369,20 @@ class ProfileScreen extends StatelessWidget {
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
-              height: 46,
-              child: OutlinedButton.icon(
+              height: 48,
+              child: ElevatedButton.icon(
                 key: const Key('logout_btn'),
                 onPressed: controller.logout,
-                icon: const Icon(Icons.logout_rounded, size: 18, color: Colors.redAccent),
+                icon: const Icon(Icons.logout_rounded, size: 18),
                 label: const Text(
-                  'Đăng xuất / Đổi tài khoản',
-                  style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700),
+                  'Đăng xuất',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: DreamColors.border),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFDECEC),
+                  foregroundColor: Colors.redAccent,
                   shape: const StadiumBorder(),
+                  elevation: 0,
                 ),
               ),
             ),
@@ -376,6 +425,7 @@ class _StatColumn extends StatelessWidget {
 
 class _SettingRow extends StatelessWidget {
   const _SettingRow({
+    super.key,
     required this.icon,
     required this.title,
     required this.trailingText,

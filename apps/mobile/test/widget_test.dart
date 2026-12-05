@@ -10,17 +10,29 @@ import 'package:material_ui/material_ui.dart';
 
 http.Client _buildMockHttpClient() {
   var isPlus = false;
+  var displayName = 'Minh Anh';
+  var handle = 'minhanh.mo';
+  var avatarUrl = '';
   final List<Map<String, dynamic>> tracks = [];
   final List<Map<String, dynamic>> playlists = [];
   final Set<String> likedIds = {};
   final Set<String> downloadedIds = {};
+  final List<Map<String, dynamic>> sessions = [
+    {
+      'id': 'ses_current_1',
+      'deviceLabel': 'Dream Flutter Client (Current)',
+      'revoked': false,
+      'expiresAt': '2026-12-31T23:59:59.000Z',
+      'createdAt': '2026-12-05T10:00:00.000Z',
+    },
+  ];
 
   Map<String, dynamic> userJson() => {
         'id': 'usr_minhanh',
         'email': 'minhanh@dreammusic.app',
-        'handle': 'minhanh.mo',
-        'displayName': 'Minh Anh',
-        'avatarUrl': '',
+        'handle': handle,
+        'displayName': displayName,
+        'avatarUrl': avatarUrl,
         'stats': {
           'playlistCount': playlists.length,
           'likedTrackCount': likedIds.length,
@@ -69,6 +81,28 @@ http.Client _buildMockHttpClient() {
     }
     if (path == '/api/v1/auth/logout') {
       return ok({'loggedOut': true});
+    }
+    if (path == '/api/v1/auth/sessions' && request.method == 'GET') {
+      return ok({'items': sessions});
+    }
+    if (path == '/api/v1/auth/sessions' && request.method == 'DELETE') {
+      return ok({'revokedAll': true});
+    }
+    if (path == '/api/v1/users/me/password' && request.method == 'PATCH') {
+      return ok({'passwordUpdated': true});
+    }
+    if (path == '/api/v1/users/me' && request.method == 'PATCH') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      if (body['displayName'] != null) {
+        displayName = body['displayName'].toString();
+      }
+      if (body['handle'] != null) {
+        handle = body['handle'].toString();
+      }
+      if (body['avatarUrl'] != null) {
+        avatarUrl = body['avatarUrl'].toString();
+      }
+      return ok(userJson());
     }
     if (path == '/api/v1/users/me') {
       return ok(userJson());
@@ -348,9 +382,12 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // 5. Profile tab -> Dream.plus QR payment -> Logout returns to AuthScreen
+    // 5. Profile tab -> Dream.plus QR payment -> Account & Security -> Logout
     await tester.tap(find.text('Cá nhân').last);
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('header_logout_btn')), findsOneWidget);
+    expect(find.byKey(const Key('logout_btn')), findsOneWidget);
+
     await tester.ensureVisible(find.byKey(const Key('upgrade_plus_btn')));
     await tester.tap(find.byKey(const Key('upgrade_plus_btn')));
     await tester.pumpAndSettle();
@@ -363,6 +400,41 @@ void main() {
     await tester.tap(find.byKey(const Key('qr_done_back_btn')));
     await tester.pumpAndSettle();
     expect(find.text('Đã kích hoạt Plus ✓'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('account_security_row')));
+    await tester.tap(find.byKey(const Key('account_security_row')));
+    await tester.pumpAndSettle();
+    expect(find.text('Tài khoản & bảo mật'), findsOneWidget);
+    expect(find.text('Dream Flutter Client (Current)'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('account_display_name_input')),
+      'Minh Anh Pro',
+    );
+    await tester.ensureVisible(find.byKey(const Key('save_profile_btn')));
+    await tester.tap(find.byKey(const Key('save_profile_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('current_password_input')));
+    await tester.enterText(
+      find.byKey(const Key('current_password_input')),
+      'dream1234',
+    );
+    await tester.enterText(
+      find.byKey(const Key('new_password_input')),
+      'dream5678',
+    );
+    await tester.enterText(
+      find.byKey(const Key('confirm_password_input')),
+      'dream5678',
+    );
+    await tester.ensureVisible(find.byKey(const Key('change_password_btn')));
+    await tester.tap(find.byKey(const Key('change_password_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Minh Anh Pro'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('logout_btn')));
     await tester.tap(find.byKey(const Key('logout_btn')));

@@ -589,11 +589,58 @@ class DreamAppController extends ChangeNotifier {
     }
   }
 
-  Future<void> updateProfileName(String displayName, String handle) async {
+  Future<void> updateProfileName(
+    String displayName,
+    String handle, {
+    String? avatarUrl,
+  }) async {
     if (isConnected) {
-      user = await api.updateProfile(displayName: displayName, handle: handle);
+      user = await api.updateProfile(
+        displayName: displayName,
+        handle: handle,
+        avatarUrl: avatarUrl,
+      );
       notifyListeners();
     }
+  }
+
+  Future<void> changeAccountPassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (isConnected) {
+      await api.changePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+      );
+    }
+  }
+
+  Future<List<DreamUserSession>> fetchActiveSessions() async {
+    if (isConnected) {
+      return api.getSessions();
+    }
+    return const [];
+  }
+
+  Future<void> revokeAllSessionsAndLogout() async {
+    await audioPlayer.stop();
+    if (isConnected) {
+      await api.revokeAllSessions();
+    }
+    user = null;
+    currentTrack = null;
+    queue = const [];
+    isPlaying = false;
+    positionMs = 0;
+    discoverData = null;
+    libraryData = null;
+    myUploadedTracks = const [];
+    recentSearches = const [];
+    searchTracks = const [];
+    searchPlaylists = const [];
+    currentTabIndex = 0;
+    notifyListeners();
   }
 
   Future<void> upgradeToDreamPlus() async {
