@@ -142,17 +142,18 @@ http.Client _buildMockHttpClient() {
       return ok({'tracks': hydratedTracks(), 'playlists': playlists});
     }
     if (path == '/api/v1/tracks/upload' && request.method == 'POST') {
+      final seq = tracks.length + 1;
       final created = {
-        'id': 'trk_uploaded_1',
+        'id': 'trk_uploaded_$seq',
         'ownerUserId': 'usr_minhanh',
         'isOwner': true,
-        'title': 'Bài hát của tôi',
+        'title': seq == 1 ? 'Bài hát của tôi' : 'Bài hát thứ $seq',
         'artistName': 'Minh Anh',
         'albumTitle': 'Tải lên cá nhân',
         'durationMs': 180000,
         'coverUrl': '',
         'genreSlug': 'indie-viet',
-        'originalFilename': 'my_song.mp3',
+        'originalFilename': 'my_song_$seq.mp3',
         'mimeType': 'audio/mpeg',
         'fileSizeBytes': 1024,
         'visibility': 'private',
@@ -523,6 +524,45 @@ void main() {
     await tester.tap(find.byKey(const Key('room_chat_send_btn')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Cùng chill nhé!'), findsOneWidget);
+
+    // Regression: switching tracks on Discover while in a room stays on the new track
+    final secondTrack = await controller.uploadTrackFile(
+      bytes: [0x49, 0x44, 0x33, 0x03],
+      filename: 'second_song.mp3',
+      title: 'Bài hát thứ 2',
+      artistName: 'Minh Anh',
+      albumTitle: 'Tải lên cá nhân',
+      genreSlug: 'indie-viet',
+      visibility: 'private',
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomNavigationBar),
+        matching: find.byIcon(Icons.home_outlined),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(Key('discover_track_${secondTrack.id}')));
+    await tester.tap(find.byKey(Key('discover_track_${secondTrack.id}')));
+    await tester.pumpAndSettle();
+    await controller.syncActiveRoom();
+    await tester.pumpAndSettle();
+    expect(controller.currentTrack?.id, secondTrack.id);
+    expect(controller.isSyncingWithRoom, isFalse);
+
+    // Return to Nghe chung -> explicit sync resumes room track, then leave room
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomNavigationBar),
+        matching: find.byIcon(Icons.groups_outlined),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('sync_room_btn')));
+    await tester.tap(find.byKey(const Key('sync_room_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.currentTrack?.id, uploaded.id);
+    expect(controller.isSyncingWithRoom, isTrue);
 
     await tester.ensureVisible(find.byKey(const Key('leave_room_btn')));
     await tester.tap(find.byKey(const Key('leave_room_btn')));

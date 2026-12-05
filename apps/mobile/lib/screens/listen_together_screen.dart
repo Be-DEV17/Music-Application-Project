@@ -671,8 +671,8 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
             ),
             IconButton(
               key: const Key('sync_room_btn'),
-              tooltip: 'Đồng bộ phòng',
-              onPressed: controller.syncActiveRoom,
+              tooltip: 'Đồng bộ phát nhạc theo phòng',
+              onPressed: () => controller.syncActiveRoom(forceSync: true),
               icon: const Icon(Icons.sync_rounded, color: DreamColors.ink),
             ),
             TextButton(
@@ -794,15 +794,23 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    key: const Key('room_play_pause_btn'),
-                    onPressed: track == null ? null : controller.toggleActiveRoomPlayPause,
-                    icon: Icon(
-                      room.isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
-                      color: track == null ? Colors.white30 : DreamColors.lime,
-                      size: 40,
+                    IconButton(
+                      key: const Key('room_play_pause_btn'),
+                      onPressed: track == null
+                          ? null
+                          : (!controller.isSyncingWithRoom
+                              ? () => controller.syncActiveRoom(forceSync: true)
+                              : controller.toggleActiveRoomPlayPause),
+                      icon: Icon(
+                        !controller.isSyncingWithRoom
+                            ? Icons.sync_rounded
+                            : (room.isPlaying
+                                ? Icons.pause_circle_filled_rounded
+                                : Icons.play_circle_fill_rounded),
+                        color: track == null ? Colors.white30 : DreamColors.lime,
+                        size: 40,
+                      ),
                     ),
-                  ),
                   IconButton(
                     key: const Key('room_next_btn'),
                     onPressed: room.queue.isEmpty ? null : controller.nextTrackInActiveRoom,

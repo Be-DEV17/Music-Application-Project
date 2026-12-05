@@ -37,6 +37,9 @@ class DreamAppController extends ChangeNotifier {
   List<DreamListeningRoom> availableRooms = const [];
   DreamListeningRoom? activeRoom;
   bool isRoomBusy = false;
+  bool isSyncingWithRoom = false;
+  String? _lastSyncedRoomTrackId;
+  bool? _lastSyncedRoomPlaying;
   List<DreamSubscriptionPlan> subscriptionPlans = const [];
   DreamPaymentOrder? activeQrOrder;
   bool isBillingBusy = false;
@@ -172,6 +175,9 @@ class DreamAppController extends ChangeNotifier {
     myUploadedTracks = const [];
     availableRooms = const [];
     activeRoom = null;
+    isSyncingWithRoom = false;
+    _lastSyncedRoomTrackId = null;
+    _lastSyncedRoomPlaying = null;
     recentSearches = const [];
     searchTracks = const [];
     searchPlaylists = const [];
@@ -235,7 +241,14 @@ class DreamAppController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> playTrack(DreamTrack track, {List<DreamTrack>? newQueue}) async {
+  Future<void> playTrack(
+    DreamTrack track, {
+    List<DreamTrack>? newQueue,
+    bool fromRoomSync = false,
+  }) async {
+    if (!fromRoomSync) {
+      isSyncingWithRoom = false;
+    }
     currentTrack = track;
     if (newQueue != null && newQueue.isNotEmpty) {
       queue = newQueue;
@@ -276,6 +289,7 @@ class DreamAppController extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause() async {
+    isSyncingWithRoom = false;
     if (isPlaying) {
       isPlaying = false;
       notifyListeners();
@@ -766,14 +780,31 @@ class DreamAppController extends ChangeNotifier {
     _roomPollTimer = null;
   }
 
-  Future<void> _applySyncedRoomState(DreamListeningRoom room) async {
+  Future<void> _applySyncedRoomState(
+    DreamListeningRoom room, {
+    bool forceSync = false,
+  }) async {
     activeRoom = room;
+    if (forceSync) {
+      isSyncingWithRoom = true;
+    }
+
     final roomTrack = room.currentTrack;
-    if (roomTrack != null) {
+    final roomTrackId = roomTrack?.id;
+    final roomChanged = roomTrackId != _lastSyncedRoomTrackId ||
+        room.isPlaying != _lastSyncedRoomPlaying;
+    _lastSyncedRoomTrackId = roomTrackId;
+    _lastSyncedRoomPlaying = room.isPlaying;
+
+    // Only drive local audio playback if the user is currently synced with the room
+    // (i.e. hasn't switched to another track outside the room) AND either forced or
+    // the room's playback state changed on the server.
+    if (isSyncingWithRoom && roomTrack != null && (forceSync || roomChanged)) {
       if (currentTrack?.id != roomTrack.id) {
         await playTrack(
           roomTrack,
           newQueue: room.queue.isNotEmpty ? room.queue : [roomTrack],
+          fromRoomSync: true,
         );
         if (!room.isPlaying) {
           isPlaying = false;
@@ -803,7 +834,7 @@ class DreamAppController extends ChangeNotifier {
     notifyListeners();
     try {
       final room = await api.createRoom(name);
-      await _applySyncedRoomState(room);
+      await _applySyncedRoomState(room, forceSync: true);
       availableRooms = await api.listRooms();
       _startRoomPolling();
       return room;
@@ -818,7 +849,7 @@ class DreamAppController extends ChangeNotifier {
     notifyListeners();
     try {
       final room = await api.joinRoom(roomId: roomId, code: code);
-      await _applySyncedRoomState(room);
+      await _applySyncedRoomState(room, forceSync: true);
       availableRooms = await api.listRooms();
       _startRoomPolling();
       return room;
@@ -828,12 +859,12 @@ class DreamAppController extends ChangeNotifier {
     }
   }
 
-  Future<void> syncActiveRoom() async {
+  Future<void> syncActiveRoom({bool forceSync = false}) async {
     final room = activeRoom;
     if (room == null || !isConnected || _isDisposed) return;
     try {
       final latest = await api.getRoom(room.id);
-      await _applySyncedRoomState(latest);
+      await _applySyncedRoomState(latest, forceSync: forceSync);
     } catch (_) {}
   }
 
@@ -841,6 +872,9 @@ class DreamAppController extends ChangeNotifier {
     final room = activeRoom;
     _stopRoomPolling();
     activeRoom = null;
+    isSyncingWithRoom = false;
+    _lastSyncedRoomTrackId = null;
+    _lastSyncedRoomPlaying = null;
     notifyListeners();
     if (room != null && isConnected) {
       try {
@@ -858,8 +892,9 @@ class DreamAppController extends ChangeNotifier {
   Future<void> enqueueTrackInActiveRoom(DreamTrack track) async {
     final room = activeRoom;
     if (room == null) return;
+    final wasIdle = room.currentTrack == null;
     final updated = await api.enqueueRoomTrack(room.id, track.id);
-    await _applySyncedRoomState(updated);
+    await _applySyncedRoomState(updated, forceSync: wasIdle);
   }
 
   Future<void> playTrackInActiveRoom(DreamTrack track) async {
@@ -871,7 +906,7 @@ class DreamAppController extends ChangeNotifier {
       isPlaying: true,
       positionMs: 0,
     );
-    await _applySyncedRoomState(updated);
+    await _applySyncedRoomState(updated, forceSync: true);
   }
 
   Future<void> toggleActiveRoomPlayPause() async {
@@ -882,7 +917,7 @@ class DreamAppController extends ChangeNotifier {
       isPlaying: !room.isPlaying,
       positionMs: positionMs,
     );
-    await _applySyncedRoomState(updated);
+    await _applySyncedRoomState(updated, forceSync: true);
   }
 
   Future<void> nextTrackInActiveRoom() async {
