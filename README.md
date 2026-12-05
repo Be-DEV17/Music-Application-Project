@@ -10,7 +10,10 @@ Dự án **Dream** (*"Âm nhạc cho mọi cảm xúc."*) được xây dựng t
 
 ## Chạy bằng Docker
 
+Trước khi chạy (nếu dùng kho nhạc toàn cầu Jamendo), sao chép `.env.example` thành `.env` và điền `JAMENDO_CLIENT_ID`:
+
 ```bash
+cp .env.example .env
 docker compose up --build -d
 ```
 
