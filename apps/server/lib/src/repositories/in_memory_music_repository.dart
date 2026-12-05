@@ -1156,6 +1156,27 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<PlaylistMutationResult> downloadPlaylist({
+    required String userId,
+    required String playlistId,
+  }) async {
+    final state = _playlists[playlistId];
+    final u = _users[userId];
+    if (state == null || u == null) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    for (final trackId in state.trackIds) {
+      if (_tracks.containsKey(trackId)) {
+        u.downloadedTrackIds.add(trackId);
+      }
+    }
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: _hydratePlaylist(userId, state, withTracks: true),
+    );
+  }
+
+  @override
   Future<MutationStatus> deletePlaylist(String userId, String playlistId) async {
     final state = _playlists[playlistId];
     if (state == null) return MutationStatus.notFound;

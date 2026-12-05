@@ -361,6 +361,19 @@ void main() {
       1,
     );
 
+    // Download entire playlist
+    final dlPl = await http.post(
+      Uri.parse('$baseUrl/api/v1/playlists/$plId/download'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(dlPl.statusCode, 200);
+    expect(
+      ((jsonDecode(dlPl.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['isDownloaded'],
+      isTrue,
+    );
+
     final removeTrack = await http.delete(
       Uri.parse('$baseUrl/api/v1/playlists/$plId/tracks/trk_buoc_qua_mua_co_don'),
       headers: headers,

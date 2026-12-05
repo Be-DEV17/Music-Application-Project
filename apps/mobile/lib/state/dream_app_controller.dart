@@ -151,36 +151,177 @@ class DreamAppController extends ChangeNotifier {
   Future<void> toggleLikeCurrentTrack() async {
     final track = currentTrack;
     if (track == null) return;
+    await toggleTrackLike(track);
+  }
+
+  Future<void> toggleDownloadCurrentTrack() async {
+    final track = currentTrack;
+    if (track == null) return;
+    await toggleTrackDownload(track);
+  }
+
+  Future<void> toggleTrackLike(DreamTrack track) async {
     final nextLiked = !track.isLiked;
-    currentTrack = track.copyWith(isLiked: nextLiked);
+    if (currentTrack?.id == track.id) {
+      currentTrack = currentTrack!.copyWith(isLiked: nextLiked);
+    }
     queue = queue
         .map((t) => t.id == track.id ? t.copyWith(isLiked: nextLiked) : t)
         .toList();
     notifyListeners();
 
     if (isConnected) {
-      try {
-        await api.setTrackLiked(track.id, nextLiked);
-        libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-        user = await api.getProfile();
-        notifyListeners();
-      } catch (_) {}
+      await api.setTrackLiked(track.id, nextLiked);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      user = await api.getProfile();
+      notifyListeners();
+    } else if (libraryData != null) {
+      final updatedLikes = nextLiked
+          ? [track.copyWith(isLiked: true), ...libraryData!.likedTracks.where((t) => t.id != track.id)]
+          : libraryData!.likedTracks.where((t) => t.id != track.id).toList();
+      libraryData = DreamLibraryData(
+        likedCount: updatedLikes.length,
+        downloadedCount: libraryData!.downloadedCount,
+        playlists: libraryData!.playlists,
+        likedTracks: updatedLikes,
+        downloadedTracks: libraryData!.downloadedTracks,
+        artists: libraryData!.artists,
+        albums: libraryData!.albums,
+      );
+      notifyListeners();
     }
   }
 
-  Future<void> toggleDownloadCurrentTrack() async {
-    final track = currentTrack;
-    if (track == null) return;
+  Future<void> toggleTrackDownload(DreamTrack track) async {
     final nextDownloaded = !track.isDownloaded;
-    currentTrack = track.copyWith(isDownloaded: nextDownloaded);
+    if (currentTrack?.id == track.id) {
+      currentTrack = currentTrack!.copyWith(isDownloaded: nextDownloaded);
+    }
+    queue = queue
+        .map((t) => t.id == track.id ? t.copyWith(isDownloaded: nextDownloaded) : t)
+        .toList();
     notifyListeners();
 
     if (isConnected) {
-      try {
-        await api.setTrackDownloaded(track.id, nextDownloaded);
-        libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
-        notifyListeners();
-      } catch (_) {}
+      await api.setTrackDownloaded(track.id, nextDownloaded);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+    } else if (libraryData != null) {
+      final updatedDl = nextDownloaded
+          ? [track.copyWith(isDownloaded: true), ...libraryData!.downloadedTracks.where((t) => t.id != track.id)]
+          : libraryData!.downloadedTracks.where((t) => t.id != track.id).toList();
+      libraryData = DreamLibraryData(
+        likedCount: libraryData!.likedCount,
+        downloadedCount: updatedDl.length,
+        playlists: libraryData!.playlists,
+        likedTracks: libraryData!.likedTracks,
+        downloadedTracks: updatedDl,
+        artists: libraryData!.artists,
+        albums: libraryData!.albums,
+      );
+      notifyListeners();
+    }
+  }
+
+  Future<List<DreamTrack>> fetchLikedTracks() async {
+    if (isConnected) {
+      final items = await api.getLikes();
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+      return items;
+    }
+    return libraryData?.likedTracks ?? const [];
+  }
+
+  Future<List<DreamTrack>> fetchDownloadedTracks() async {
+    if (isConnected) {
+      final items = await api.getDownloads();
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+      return items;
+    }
+    return libraryData?.downloadedTracks ?? const [];
+  }
+
+  Future<List<DreamTrack>> fetchCatalogTracks() async {
+    if (isConnected) {
+      final res = await api.search('');
+      return res.tracks;
+    }
+    return discoverData?.featuredTracks ?? queue;
+  }
+
+  Future<DreamPlaylist?> loadPlaylistDetail(String playlistId) async {
+    if (isConnected) {
+      return api.getPlaylist(playlistId);
+    }
+    final found = libraryData?.playlists.where((p) => p.id == playlistId).toList() ?? const [];
+    return found.isEmpty ? null : found.first;
+  }
+
+  Future<DreamPlaylist?> updatePlaylistDetails(
+    String playlistId, {
+    String? title,
+    String? description,
+  }) async {
+    if (isConnected) {
+      final updated = await api.updatePlaylist(
+        playlistId,
+        title: title,
+        description: description,
+      );
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+      return updated;
+    }
+    return null;
+  }
+
+  Future<DreamPlaylist?> addTrackToPlaylist(String playlistId, DreamTrack track) async {
+    if (isConnected) {
+      final updated = await api.addTrackToPlaylist(playlistId, track.id);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+      return updated;
+    }
+    return null;
+  }
+
+  Future<DreamPlaylist?> removeTrackFromPlaylist(String playlistId, String trackId) async {
+    if (isConnected) {
+      final updated = await api.removeTrackFromPlaylist(playlistId, trackId);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+      return updated;
+    }
+    return null;
+  }
+
+  Future<DreamPlaylist?> downloadPlaylist(String playlistId) async {
+    if (isConnected) {
+      final updated = await api.downloadPlaylist(playlistId);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      notifyListeners();
+      return updated;
+    }
+    return null;
+  }
+
+  Future<void> deletePlaylist(String playlistId) async {
+    if (isConnected) {
+      await api.deletePlaylist(playlistId);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      user = await api.getProfile();
+      notifyListeners();
+    }
+  }
+
+  Future<void> unfollowArtist(String artistId) async {
+    if (isConnected) {
+      await api.setArtistFollowed(artistId, false);
+      libraryData = await api.getLibrary(type: libraryFilter, sort: librarySort);
+      user = await api.getProfile();
+      notifyListeners();
     }
   }
 

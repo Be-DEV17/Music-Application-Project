@@ -98,6 +98,7 @@ class ApiRouter {
     r.get('/api/v1/playlists/<playlistId>', _getPlaylist);
     r.patch('/api/v1/playlists/<playlistId>', _updatePlaylist);
     r.post('/api/v1/playlists/<playlistId>/tracks', _addPlaylistTrack);
+    r.post('/api/v1/playlists/<playlistId>/download', _downloadPlaylist);
     r.delete('/api/v1/playlists/<playlistId>/tracks/<trackId>', _removePlaylistTrack);
     r.delete('/api/v1/playlists/<playlistId>', _deletePlaylist);
 
@@ -838,6 +839,16 @@ class ApiRouter {
       userId: userId,
       playlistId: playlistId,
       trackId: trackId,
+    );
+    return _mapPlaylistMutation(result);
+  }
+
+  Future<Response> _downloadPlaylist(Request req, String playlistId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final result = await _repo.downloadPlaylist(
+      userId: userId,
+      playlistId: playlistId,
     );
     return _mapPlaylistMutation(result);
   }

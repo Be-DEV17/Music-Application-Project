@@ -170,10 +170,14 @@ class DreamPlaylist {
     required this.trackCount,
     required this.coverUrl,
     required this.isDownloaded,
+    this.ownerId = '',
+    this.isEditorial = false,
+    this.isPublic = true,
     this.tracks = const [],
   });
 
   final String id;
+  final String ownerId;
   final String title;
   final String description;
   final String curator;
@@ -182,12 +186,15 @@ class DreamPlaylist {
   final int trackCount;
   final String coverUrl;
   final bool isDownloaded;
+  final bool isEditorial;
+  final bool isPublic;
   final List<DreamTrack> tracks;
 
   factory DreamPlaylist.fromJson(Map<String, dynamic> json) {
     final rawTracks = json['tracks'] as List<dynamic>? ?? const [];
     return DreamPlaylist(
       id: json['id'] as String? ?? '',
+      ownerId: json['ownerId'] as String? ?? '',
       title: json['title'] as String? ?? '',
       description: json['description'] as String? ?? '',
       curator: json['curator'] as String? ?? 'mơ.',
@@ -196,6 +203,8 @@ class DreamPlaylist {
       trackCount: (json['trackCount'] as num? ?? 0).toInt(),
       coverUrl: json['coverUrl'] as String? ?? '',
       isDownloaded: json['isDownloaded'] as bool? ?? false,
+      isEditorial: json['isEditorial'] as bool? ?? false,
+      isPublic: json['isPublic'] as bool? ?? true,
       tracks: rawTracks
           .whereType<Map<String, dynamic>>()
           .map(DreamTrack.fromJson)
@@ -293,6 +302,58 @@ class DreamSearchHistory {
   }
 }
 
+class DreamArtist {
+  const DreamArtist({
+    required this.id,
+    required this.name,
+    required this.avatarUrl,
+    required this.verified,
+    required this.isFollowing,
+  });
+
+  final String id;
+  final String name;
+  final String avatarUrl;
+  final bool verified;
+  final bool isFollowing;
+
+  factory DreamArtist.fromJson(Map<String, dynamic> json) {
+    return DreamArtist(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      avatarUrl: json['avatarUrl'] as String? ?? '',
+      verified: json['verified'] as bool? ?? false,
+      isFollowing: json['isFollowing'] as bool? ?? false,
+    );
+  }
+}
+
+class DreamAlbum {
+  const DreamAlbum({
+    required this.id,
+    required this.title,
+    required this.artistName,
+    required this.coverUrl,
+    required this.albumType,
+  });
+
+  final String id;
+  final String title;
+  final String artistName;
+  final String coverUrl;
+  final String albumType;
+
+  factory DreamAlbum.fromJson(Map<String, dynamic> json) {
+    return DreamAlbum(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      artistName: json['artistName'] as String? ?? '',
+      coverUrl: json['coverUrl'] as String? ?? '',
+      albumType: json['albumType'] as String? ?? 'album',
+    );
+  }
+}
+
 class DreamLibraryData {
   const DreamLibraryData({
     required this.likedCount,
@@ -300,6 +361,8 @@ class DreamLibraryData {
     required this.playlists,
     required this.likedTracks,
     required this.downloadedTracks,
+    this.artists = const [],
+    this.albums = const [],
   });
 
   final int likedCount;
@@ -307,6 +370,8 @@ class DreamLibraryData {
   final List<DreamPlaylist> playlists;
   final List<DreamTrack> likedTracks;
   final List<DreamTrack> downloadedTracks;
+  final List<DreamArtist> artists;
+  final List<DreamAlbum> albums;
 
   factory DreamLibraryData.fromJson(Map<String, dynamic> json) {
     return DreamLibraryData(
@@ -323,6 +388,14 @@ class DreamLibraryData {
       downloadedTracks: (json['downloadedTracks'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamTrack.fromJson)
+          .toList(),
+      artists: (json['artists'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamArtist.fromJson)
+          .toList(),
+      albums: (json['albums'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamAlbum.fromJson)
           .toList(),
     );
   }

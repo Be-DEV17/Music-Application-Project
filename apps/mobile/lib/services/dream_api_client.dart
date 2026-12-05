@@ -254,6 +254,90 @@ class DreamApiClient {
     return DreamPlaylist.fromJson(_unwrap(res));
   }
 
+  Future<DreamPlaylist> updatePlaylist(
+    String playlistId, {
+    String? title,
+    String? description,
+    bool? isPublic,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/playlists/$playlistId'),
+      headers: _headers,
+      body: jsonEncode({
+        'title': ?title,
+        'description': ?description,
+        'isPublic': ?isPublic,
+      }),
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<DreamPlaylist> addTrackToPlaylist(
+    String playlistId,
+    String trackId,
+  ) async {
+    final res = await _client.post(
+      _uri('/api/v1/playlists/$playlistId/tracks'),
+      headers: _headers,
+      body: jsonEncode({'trackId': trackId}),
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<DreamPlaylist> removeTrackFromPlaylist(
+    String playlistId,
+    String trackId,
+  ) async {
+    final res = await _client.delete(
+      _uri('/api/v1/playlists/$playlistId/tracks/$trackId'),
+      headers: _headers,
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<DreamPlaylist> downloadPlaylist(String playlistId) async {
+    final res = await _client.post(
+      _uri('/api/v1/playlists/$playlistId/download'),
+      headers: _headers,
+      body: jsonEncode({}),
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<void> deletePlaylist(String playlistId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/playlists/$playlistId'),
+      headers: _headers,
+    );
+    _unwrap(res);
+  }
+
+  Future<List<DreamTrack>> getLikes() async {
+    final res = await _client.get(_uri('/api/v1/library/likes'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<List<DreamTrack>> getDownloads() async {
+    final res = await _client.get(_uri('/api/v1/library/downloads'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<void> setArtistFollowed(String artistId, bool follow) async {
+    final uri = _uri('/api/v1/artists/$artistId/follow');
+    final res = follow
+        ? await _client.post(uri, headers: _headers, body: jsonEncode({}))
+        : await _client.delete(uri, headers: _headers);
+    _unwrap(res);
+  }
+
   Future<List<DreamSubscriptionPlan>> getSubscriptionPlans() async {
     final res = await _client.get(
       _uri('/api/v1/subscriptions/plans'),

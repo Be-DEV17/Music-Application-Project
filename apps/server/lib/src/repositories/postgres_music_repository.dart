@@ -1293,6 +1293,34 @@ class PostgresMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<PlaylistMutationResult> downloadPlaylist({
+    required String userId,
+    required String playlistId,
+  }) async {
+    final existing = await _pool.execute(
+      Sql.named('SELECT id FROM playlists WHERE id = @id LIMIT 1'),
+      parameters: {'id': playlistId},
+    );
+    if (existing.isEmpty) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO user_downloads (user_id, track_id, quality)
+        SELECT @userId, pt.track_id, 'high'
+        FROM playlist_tracks pt
+        WHERE pt.playlist_id = @playlistId
+        ON CONFLICT DO NOTHING
+      '''),
+      parameters: {'userId': userId, 'playlistId': playlistId},
+    );
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: await getPlaylist(userId, playlistId),
+    );
+  }
+
+  @override
   Future<MutationStatus> deletePlaylist(String userId, String playlistId) async {
     final existing = await _pool.execute(
       Sql.named('SELECT owner_id, is_editorial FROM playlists WHERE id = @id LIMIT 1'),

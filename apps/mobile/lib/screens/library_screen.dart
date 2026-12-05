@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import 'library_collection_screen.dart';
+import 'playlist_detail_screen.dart';
 
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key, required this.controller});
@@ -36,6 +39,71 @@ class LibraryScreen extends StatelessWidget {
     if (createdTitle != null && createdTitle.isNotEmpty) {
       await controller.createPlaylist(createdTitle);
     }
+  }
+
+  void _openCollection(BuildContext context, LibraryCollectionMode mode) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LibraryCollectionScreen(mode: mode, controller: controller),
+      ),
+    );
+  }
+
+  void _openPlaylistDetail(BuildContext context, String playlistId) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlaylistDetailScreen(playlistId: playlistId, controller: controller),
+      ),
+    );
+  }
+
+  Future<void> _showPlaylistMenu(BuildContext context, DreamPlaylist playlist) async {
+    final userId = controller.user?.id ?? 'usr_minhanh';
+    final isOwn = !playlist.isEditorial && (playlist.ownerId == userId || playlist.ownerId.isEmpty);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.queue_music_rounded),
+              title: const Text('Xem chi tiết playlist'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _openPlaylistDetail(context, playlist.id);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.play_arrow_rounded),
+              title: const Text('Phát ngay'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                controller.playPlaylistById(playlist.id);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.download_rounded),
+              title: const Text('Tải xuống ngoại tuyến'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                controller.downloadPlaylist(playlist.id);
+              },
+            ),
+            if (isOwn)
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                title: const Text('Xóa playlist', style: TextStyle(color: Colors.redAccent)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  controller.deletePlaylist(playlist.id);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -138,114 +206,175 @@ class LibraryScreen extends StatelessWidget {
               children: [
                 Expanded(
                   child: _SummaryBentoCard(
+                    key: const Key('library_liked_card'),
                     title: 'Đã yêu thích',
                     subtitle: '${lib.likedCount} bài hát',
                     icon: Icons.favorite_border_rounded,
                     color: DreamColors.pastelLavender,
+                    onTap: () => _openCollection(context, LibraryCollectionMode.liked),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: _SummaryBentoCard(
+                    key: const Key('library_downloaded_card'),
                     title: 'Đã tải xuống',
                     subtitle: '${lib.downloadedCount} bài hát • Ngoại tuyến',
                     icon: Icons.download_rounded,
                     color: DreamColors.pastelLime,
+                    onTap: () => _openCollection(context, LibraryCollectionMode.downloaded),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 22),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Playlist của bạn',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: DreamColors.ink,
+            if (controller.libraryFilter == 'artist') ...[
+              const Text(
+                'Nghệ sĩ đang theo dõi',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DreamColors.ink),
+              ),
+              const SizedBox(height: 12),
+              if (lib.artists.isEmpty)
+                const Text('Bạn chưa theo dõi nghệ sĩ nào.', style: TextStyle(color: DreamColors.muted))
+              else
+                ...lib.artists.map(
+                  (artist) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: DreamArtwork(
+                      seed: artist.id,
+                      imageUrl: artist.avatarUrl,
+                      width: 50,
+                      height: 50,
+                      borderRadius: 25,
+                      icon: Icons.person_rounded,
+                    ),
+                    title: Text(artist.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text('Nghệ sĩ • Đang theo dõi',
+                        style: TextStyle(color: DreamColors.muted, fontSize: 12)),
+                    trailing: TextButton(
+                      onPressed: () => controller.unfollowArtist(artist.id),
+                      child: const Text('Bỏ theo dõi'),
+                    ),
                   ),
                 ),
-                GestureDetector(
-                  onTap: controller.cycleLibrarySort,
-                  child: Row(
-                    children: [
-                      Text(
-                        sortLabel,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: DreamColors.muted,
+            ] else if (controller.libraryFilter == 'album') ...[
+              const Text(
+                'Album tuyển chọn',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DreamColors.ink),
+              ),
+              const SizedBox(height: 12),
+              ...lib.albums.map(
+                (album) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: DreamArtwork(
+                    seed: album.id,
+                    imageUrl: album.coverUrl,
+                    width: 54,
+                    height: 54,
+                    borderRadius: 12,
+                  ),
+                  title: Text(album.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${album.artistName} • ${album.albumType.toUpperCase()}',
+                      style: const TextStyle(color: DreamColors.muted, fontSize: 12)),
+                ),
+              ),
+            ] else ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Playlist của bạn',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: DreamColors.ink,
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: controller.cycleLibrarySort,
+                    child: Row(
+                      children: [
+                        Text(
+                          sortLabel,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: DreamColors.muted,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.swap_vert_rounded, size: 16, color: DreamColors.muted),
-                    ],
+                        const SizedBox(width: 4),
+                        const Icon(Icons.swap_vert_rounded, size: 16, color: DreamColors.muted),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            ...lib.playlists.map(
-              (playlist) => InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => controller.playPlaylistById(playlist.id),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      DreamArtwork(
-                        seed: playlist.id,
-                        imageUrl: playlist.coverUrl,
-                        width: 54,
-                        height: 54,
-                        borderRadius: 12,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              playlist.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: DreamColors.ink,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                if (playlist.isDownloaded) ...[
-                                  const Icon(
-                                    Icons.arrow_circle_down_rounded,
-                                    size: 14,
-                                    color: Color(0xFF72A61D),
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                                Text(
-                                  '${playlist.trackCount} bài hát • ${playlist.curator}',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: DreamColors.muted,
-                                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ...lib.playlists.map(
+                (playlist) => InkWell(
+                  key: Key('playlist_row_${playlist.id}'),
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _openPlaylistDetail(context, playlist.id),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        DreamArtwork(
+                          seed: playlist.id,
+                          imageUrl: playlist.coverUrl,
+                          width: 54,
+                          height: 54,
+                          borderRadius: 12,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                playlist.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: DreamColors.ink,
                                 ),
-                              ],
-                            ),
-                          ],
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  if (playlist.isDownloaded) ...[
+                                    const Icon(
+                                      Icons.arrow_circle_down_rounded,
+                                      size: 14,
+                                      color: Color(0xFF72A61D),
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Text(
+                                    '${playlist.trackCount} bài hát • ${playlist.curator}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: DreamColors.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      const Icon(Icons.more_horiz_rounded, color: DreamColors.muted),
-                    ],
+                        IconButton(
+                          key: Key('playlist_menu_${playlist.id}'),
+                          icon: const Icon(Icons.more_horiz_rounded, color: DreamColors.muted),
+                          onPressed: () => _showPlaylistMenu(context, playlist),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -255,49 +384,66 @@ class LibraryScreen extends StatelessWidget {
 
 class _SummaryBentoCard extends StatelessWidget {
   const _SummaryBentoCard({
+    super.key,
     required this.title,
     required this.subtitle,
     required this.icon,
     required this.color,
+    required this.onTap,
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
   final Color color;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color,
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
         borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: DreamColors.ink, size: 22),
-          const SizedBox(height: 14),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: DreamColors.ink,
-            ),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Icon(icon, color: DreamColors.ink, size: 22),
+                  Icon(
+                    Icons.north_east_rounded,
+                    color: DreamColors.ink.withValues(alpha: 0.45),
+                    size: 15,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: DreamColors.ink,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: DreamColors.ink.withValues(alpha: 0.7),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 3),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              color: DreamColors.ink.withValues(alpha: 0.7),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

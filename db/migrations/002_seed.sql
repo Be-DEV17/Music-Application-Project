@@ -116,11 +116,16 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES
   ('pl_daily_mood_01', 'trk_buoc_qua_mua_co_don', 1),
   ('pl_daily_mood_01', 'trk_mot_chieu_lo_dang', 2),
+  ('pl_daily_mood_01', 'trk_troi_giua_thanh_pho', 3),
+  ('pl_daily_mood_01', 'trk_mot_dem_say', 4),
   ('pl_chieu_lo_dang', 'trk_buoc_qua_mua_co_don', 1),
   ('pl_chieu_lo_dang', 'trk_mot_chieu_lo_dang', 2),
   ('pl_troi_giua_thanh_pho', 'trk_troi_giua_thanh_pho', 1),
+  ('pl_troi_giua_thanh_pho', 'trk_dem_trang', 2),
   ('pl_nhung_ngay_diu_dang', 'trk_dem_trang', 1),
-  ('pl_di_qua_thanh_xuan', 'trk_mot_dem_say', 1)
+  ('pl_nhung_ngay_diu_dang', 'trk_mot_chieu_lo_dang', 2),
+  ('pl_di_qua_thanh_xuan', 'trk_mot_dem_say', 1),
+  ('pl_di_qua_thanh_xuan', 'trk_buoc_qua_mua_co_don', 2)
 ON CONFLICT DO NOTHING;
 
 INSERT INTO user_liked_tracks (user_id, track_id) VALUES

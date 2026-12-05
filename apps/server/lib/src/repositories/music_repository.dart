@@ -161,5 +161,9 @@ abstract class MusicRepository {
     required String playlistId,
     required String trackId,
   });
+  Future<PlaylistMutationResult> downloadPlaylist({
+    required String userId,
+    required String playlistId,
+  });
   Future<MutationStatus> deletePlaylist(String userId, String playlistId);
 }
