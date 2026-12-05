@@ -66,6 +66,19 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  Future<void> _showServerUrlDialog() async {
+    final nextUrl = await showDialog<String>(
+      context: context,
+      builder: (_) => _ServerUrlDialog(initialUrl: widget.controller.api.baseUrl),
+    );
+    if (nextUrl != null && nextUrl.trim().isNotEmpty) {
+      setState(() {
+        widget.controller.api.setBaseUrl(nextUrl);
+        _localError = null;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = widget.controller.isLoading;
@@ -208,12 +221,95 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: TextButton.icon(
+                      key: const Key('server_url_btn'),
+                      onPressed: busy ? null : _showServerUrlDialog,
+                      icon: const Icon(Icons.dns_outlined, size: 16, color: DreamColors.muted),
+                      label: Text(
+                        'Server: ${widget.controller.api.baseUrl}',
+                        style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ServerUrlDialog extends StatefulWidget {
+  const _ServerUrlDialog({required this.initialUrl});
+
+  final String initialUrl;
+
+  @override
+  State<_ServerUrlDialog> createState() => _ServerUrlDialogState();
+}
+
+class _ServerUrlDialogState extends State<_ServerUrlDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialUrl);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Địa chỉ máy chủ API'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('server_url_input'),
+            controller: _ctrl,
+            decoration: const InputDecoration(
+              hintText: 'http://192.168.x.x:8080',
+              helperText: 'Dùng IP LAN khi chạy trên điện thoại qua Wi-Fi',
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            children: [
+              ActionChip(
+                label: const Text('localhost:8080'),
+                onPressed: () => _ctrl.text = 'http://localhost:8080',
+              ),
+              ActionChip(
+                label: const Text('10.0.2.2:8080'),
+                onPressed: () => _ctrl.text = 'http://10.0.2.2:8080',
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          key: const Key('server_url_save_btn'),
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('Lưu'),
+        ),
+      ],
     );
   }
 }

@@ -24,10 +24,17 @@ class DreamApiClient {
             ),
         _client = httpClient ?? http.Client();
 
-  final String baseUrl;
+  String baseUrl;
   final http.Client _client;
   String? accessToken;
   String? refreshToken;
+
+  void setBaseUrl(String nextUrl) {
+    final cleaned = nextUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isNotEmpty) {
+      baseUrl = cleaned;
+    }
+  }
 
   Map<String, String> get _headers => {
         'content-type': 'application/json; charset=utf-8',
