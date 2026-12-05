@@ -499,6 +499,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Chill tối nay'), findsOneWidget);
     expect(find.text('Mã: DRM101'), findsOneWidget);
+    expect(find.byKey(const Key('room_invite_code_card')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('share_room_code_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('share_room_sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('copy_room_invite_btn')));
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.byKey(const Key('room_subtab_2')));
     await tester.tap(find.byKey(const Key('room_subtab_2')));

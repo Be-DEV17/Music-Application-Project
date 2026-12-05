@@ -141,6 +141,9 @@ class PostgresMusicRepository implements MusicRepository {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     ''');
+    await _pool.execute(
+      'ALTER TABLE playlists ALTER COLUMN is_public SET DEFAULT FALSE',
+    );
     // Remove legacy mock tracks/playlists that have no physical audio file
     await _pool.execute(
       "DELETE FROM tracks WHERE owner_user_id IS NULL AND audio_path LIKE '/api/v1/tracks/%/audio'",
@@ -1931,7 +1934,7 @@ class PostgresMusicRepository implements MusicRepository {
   }) async {
     final micros = DateTime.now().microsecondsSinceEpoch;
     final id = 'room_$micros';
-    final codeSuffix = (micros % 9000 + 1000).toString();
+    final codeSuffix = (micros % 899999 + 100000).toString();
     final code = 'DRM$codeSuffix';
     final cleanName = name.trim().isEmpty ? 'Phòng nghe Dream' : name.trim();
 

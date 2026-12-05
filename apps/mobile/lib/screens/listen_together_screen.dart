@@ -1,8 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import '../widgets/dream_qr_matrix.dart';
 import '../widgets/profile_visibility_tracks_card.dart';
 import 'upload_track_screen.dart';
 
@@ -233,6 +235,132 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
     if (text.isEmpty) return;
     _chatCtrl.clear();
     await controller.sendActiveRoomMessage(text);
+  }
+
+  Future<void> _copyToClipboard(String text, String toast) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 148),
+        duration: const Duration(seconds: 2),
+        content: Text(toast),
+      ),
+    );
+  }
+
+  Future<void> _showShareRoomSheet(DreamListeningRoom room) async {
+    final inviteMessage =
+        'Tham gia phòng nghe "${room.name}" trên Dream Music với mã: ${room.code}';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          key: const Key('share_room_sheet'),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Chia sẻ mã phòng nghe',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: DreamColors.ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Gửi mã bên dưới để bạn bè nhập vào mục "Tham gia" và nghe chung.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, color: DreamColors.muted),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: DreamColors.border),
+                ),
+                child: DreamQrMatrix(
+                  payload: 'DREAMROOM:${room.code}',
+                  size: 140,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: DreamColors.surfaceSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      room.code,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 2.5,
+                        color: DreamColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      inviteMessage,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('copy_only_code_btn'),
+                      onPressed: () {
+                        _copyToClipboard(room.code, 'Đã sao chép mã: ${room.code}');
+                        Navigator.of(ctx).pop();
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('Sao chép mã'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('copy_room_invite_btn'),
+                      onPressed: () {
+                        _copyToClipboard(
+                          inviteMessage,
+                          'Đã sao chép lời mời vào phòng ${room.code}!',
+                        );
+                        Navigator.of(ctx).pop();
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: DreamColors.lime,
+                        foregroundColor: DreamColors.ink,
+                      ),
+                      icon: const Icon(Icons.share_rounded, size: 17),
+                      label: const Text(
+                        'Sao chép lời mời',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -556,6 +684,64 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 10),
+        Container(
+          key: const Key('room_invite_code_card'),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: DreamColors.pastelLime,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'MÃ PHÒNG MỜI BẠN BÈ',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                        color: DreamColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    SelectableText(
+                      room.code,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.8,
+                        color: DreamColors.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: const Key('copy_room_code_btn'),
+                tooltip: 'Sao chép mã phòng',
+                onPressed: () =>
+                    _copyToClipboard(room.code, 'Đã sao chép mã phòng ${room.code}'),
+                icon: const Icon(Icons.copy_rounded, size: 20, color: DreamColors.ink),
+              ),
+              FilledButton.icon(
+                key: const Key('share_room_code_btn'),
+                onPressed: () => _showShareRoomSheet(room),
+                style: FilledButton.styleFrom(
+                  backgroundColor: DreamColors.ink,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                icon: const Icon(Icons.share_rounded, size: 16),
+                label: const Text('Chia sẻ', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 14),
         Container(

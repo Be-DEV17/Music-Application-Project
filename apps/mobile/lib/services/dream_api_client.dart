@@ -41,7 +41,28 @@ class DreamApiClient {
   }
 
   Map<String, dynamic> _unwrap(http.Response res) {
-    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    final trimmed = res.body.trim();
+    if (trimmed.isEmpty) {
+      if (res.statusCode >= 400) {
+        throw DreamApiException('HTTP ${res.statusCode}', statusCode: res.statusCode);
+      }
+      return const {};
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      throw DreamApiException(
+        'Lỗi máy chủ (${res.statusCode}): $trimmed',
+        statusCode: res.statusCode,
+      );
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw DreamApiException(
+        'Phản hồi máy chủ không hợp lệ (${res.statusCode}).',
+        statusCode: res.statusCode,
+      );
+    }
     if (res.statusCode >= 400 || decoded['success'] != true) {
       final err = decoded['error'] as Map<String, dynamic>?;
       throw DreamApiException(
@@ -49,7 +70,7 @@ class DreamApiClient {
         statusCode: res.statusCode,
       );
     }
-    return decoded['data'] as Map<String, dynamic>;
+    return decoded['data'] as Map<String, dynamic>? ?? const {};
   }
 
   Future<DreamUser> register({
