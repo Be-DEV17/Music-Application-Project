@@ -650,6 +650,7 @@ class DreamListeningRoom {
     required this.queue,
     required this.members,
     required this.messages,
+    this.availableTracks = const [],
   });
 
   final String id;
@@ -665,6 +666,7 @@ class DreamListeningRoom {
   final int memberCount;
   final DreamTrack? currentTrack;
   final List<DreamTrack> queue;
+  final List<DreamTrack> availableTracks;
   final List<DreamRoomMember> members;
   final List<DreamRoomMessage> messages;
 
@@ -690,6 +692,10 @@ class DreamListeningRoom {
           ? DreamTrack.fromJson(currentRaw)
           : null,
       queue: (json['queue'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      availableTracks: (json['availableTracks'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamTrack.fromJson)
           .toList(),

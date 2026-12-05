@@ -358,6 +358,15 @@ class DreamAppController extends ChangeNotifier {
   Future<void> toggleTrackVisibility(DreamTrack track) async {
     final nextVis = track.visibility == 'public' ? 'private' : 'public';
     await api.updateTrackMetadata(track.id, visibility: nextVis);
+    if (activeRoom != null && nextVis == 'public') {
+      try {
+        final updated = await api.enqueueRoomTrack(activeRoom!.id, track.id);
+        await _applySyncedRoomState(
+          updated,
+          forceSync: activeRoom!.currentTrack == null,
+        );
+      } catch (_) {}
+    }
     await refreshAll();
     if (activeRoom != null) {
       await syncActiveRoom();

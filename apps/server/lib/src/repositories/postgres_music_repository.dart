@@ -1880,6 +1880,15 @@ class PostgresMusicRepository implements MusicRepository {
       );
     }).toList();
 
+    final availableTracks = <TrackItem>[];
+    for (final mem in members) {
+      final owned = await _queryTracks(
+        viewerUserId: viewerUserId,
+        onlyOwnedBy: mem.userId,
+      );
+      availableTracks.addAll(owned.where((t) => t.visibility == 'public'));
+    }
+
     final updated = m['updated_at'];
     return ListeningRoom(
       id: m['id'] as String,
@@ -1894,6 +1903,7 @@ class PostgresMusicRepository implements MusicRepository {
       updatedAt: updated is DateTime ? updated.toUtc().toIso8601String() : '',
       currentTrack: currentTrack,
       queue: queueTracks,
+      availableTracks: availableTracks,
       members: members,
       messages: messages,
     );

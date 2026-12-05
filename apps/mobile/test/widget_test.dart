@@ -206,6 +206,8 @@ http.Client _buildMockHttpClient() {
         'memberCount': 1,
         'currentTrack': null,
         'queue': <Map<String, dynamic>>[],
+        'availableTracks':
+            hydratedTracks().where((t) => t['visibility'] == 'public').toList(),
         'members': [
           {
             'userId': 'usr_minhanh',
@@ -231,6 +233,17 @@ http.Client _buildMockHttpClient() {
       rooms.clear();
       return ok({'left': true});
     }
+    if (path.startsWith('/api/v1/rooms/') && path.endsWith('/queue') && request.method == 'POST') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final room = rooms.first;
+      final t = hydratedTracks().firstWhere((e) => e['id'] == body['trackId']);
+      final q = room['queue'] as List<Map<String, dynamic>>;
+      if (!q.any((e) => e['id'] == t['id'])) q.add(t);
+      room['currentTrack'] ??= t;
+      room['availableTracks'] =
+          hydratedTracks().where((e) => e['visibility'] == 'public').toList();
+      return ok(room);
+    }
     if (path.startsWith('/api/v1/rooms/') && path.endsWith('/playback') && request.method == 'POST') {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       final room = rooms.first;
@@ -242,6 +255,8 @@ http.Client _buildMockHttpClient() {
       }
       if (body['isPlaying'] != null) room['isPlaying'] = body['isPlaying'];
       if (body['positionMs'] != null) room['positionMs'] = body['positionMs'];
+      room['availableTracks'] =
+          hydratedTracks().where((e) => e['visibility'] == 'public').toList();
       return ok(room);
     }
     if (path.startsWith('/api/v1/rooms/') && path.endsWith('/messages') && request.method == 'POST') {
@@ -254,10 +269,15 @@ http.Client _buildMockHttpClient() {
         'message': body['message'] ?? '',
         'createdAt': DateTime.now().toUtc().toIso8601String(),
       });
+      room['availableTracks'] =
+          hydratedTracks().where((e) => e['visibility'] == 'public').toList();
       return ok(room);
     }
     if (path.startsWith('/api/v1/rooms/') && request.method == 'GET') {
-      return ok(rooms.first);
+      final room = rooms.first;
+      room['availableTracks'] =
+          hydratedTracks().where((e) => e['visibility'] == 'public').toList();
+      return ok(room);
     }
     if (path == '/api/v1/library') {
       return ok({
@@ -517,8 +537,8 @@ void main() {
 
     await tester.ensureVisible(find.byKey(const Key('room_subtab_0')));
     await tester.tap(find.byKey(const Key('room_subtab_0')));
-    await tester.pumpAndSettle();
-    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -300));
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -450));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('room_chat_input')), 'Cùng chill nhé!');
     await tester.tap(find.byKey(const Key('room_chat_send_btn')));
@@ -563,6 +583,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.currentTrack?.id, uploaded.id);
     expect(controller.isSyncingWithRoom, isTrue);
+
+    // Toggling secondTrack to Public inside room automatically adds it to room queue & public pool
+    await tester.ensureVisible(find.byKey(const Key('room_subtab_2')));
+    await tester.tap(find.byKey(const Key('room_subtab_2')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(Key('room_profile_visibility_toggle_${secondTrack.id}')),
+    );
+    await tester.tap(
+      find.byKey(Key('room_profile_visibility_toggle_${secondTrack.id}')),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('room_subtab_0')));
+    await tester.tap(find.byKey(const Key('room_subtab_0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(Key('room_queue_track_${secondTrack.id}')), findsOneWidget);
+    expect(find.byKey(Key('room_public_pool_${secondTrack.id}')), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('leave_room_btn')));
     await tester.tap(find.byKey(const Key('leave_room_btn')));

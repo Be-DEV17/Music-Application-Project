@@ -718,6 +718,7 @@ class ListeningRoom {
     required this.queue,
     required this.members,
     required this.messages,
+    this.availableTracks = const [],
     this.isJoined = false,
   });
 
@@ -734,6 +735,7 @@ class ListeningRoom {
   final List<TrackItem> queue;
   final List<ListeningRoomMember> members;
   final List<ListeningRoomMessage> messages;
+  final List<TrackItem> availableTracks;
   final bool isJoined;
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
@@ -750,6 +752,8 @@ class ListeningRoom {
         'memberCount': members.length,
         'currentTrack': currentTrack?.toJson(viewerUserId: viewerUserId),
         'queue': queue.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'availableTracks':
+            availableTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
         'members': members.map((m) => m.toJson()).toList(),
         'messages': messages.map((m) => m.toJson()).toList(),
       };

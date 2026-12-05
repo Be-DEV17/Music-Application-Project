@@ -567,6 +567,7 @@ void main() {
     expect((bData['currentTrack'] as Map<String, dynamic>)['id'], privId);
     expect(bData['isPlaying'], isTrue);
     expect((bData['messages'] as List).length, 1);
+    expect((bData['availableTracks'] as List).length, 2);
 
     // User A toggles track 1 back to private -> hidden in room automatically
     await http.patch(
@@ -581,6 +582,7 @@ void main() {
     final afterPrivData =
         (jsonDecode(afterPrivViewB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
     expect(afterPrivData['currentTrack'], isNull);
+    expect((afterPrivData['availableTracks'] as List).length, 1);
 
     // Leave room
     await http.post(

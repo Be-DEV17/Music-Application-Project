@@ -62,6 +62,32 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
     }
   }
 
+  Future<void> _handleEnqueueInRoom(
+    BuildContext context,
+    DreamTrack track,
+  ) async {
+    try {
+      if (track.visibility != 'public') {
+        await controller.toggleTrackVisibility(track);
+      }
+      await controller.enqueueTrackInActiveRoom(track);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 148),
+          duration: const Duration(seconds: 2),
+          content: Text('Đã thêm "${track.title}" vào hàng chờ nhóm.'),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tracks = controller.myUploadedTracks;
@@ -169,7 +195,17 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                      if (showRoomPlayAction && controller.activeRoom != null)
+                      if (showRoomPlayAction && controller.activeRoom != null) ...[
+                        IconButton(
+                          key: Key('${keyPrefix}_room_enqueue_${track.id}'),
+                          tooltip: isPublic ? 'Thêm vào hàng chờ nhóm' : 'Mở Public & thêm vào hàng chờ',
+                          onPressed: () => _handleEnqueueInRoom(context, track),
+                          icon: const Icon(
+                            Icons.playlist_add_rounded,
+                            color: DreamColors.ink,
+                            size: 22,
+                          ),
+                        ),
                         IconButton(
                           key: Key('${keyPrefix}_room_play_${track.id}'),
                           tooltip: isPublic ? 'Phát trong nhóm' : 'Mở Public & Phát trong nhóm',
@@ -180,6 +216,7 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                             size: 24,
                           ),
                         ),
+                      ],
                       InkWell(
                         key: Key('${keyPrefix}_visibility_toggle_${track.id}'),
                         borderRadius: BorderRadius.circular(20),

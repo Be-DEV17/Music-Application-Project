@@ -613,6 +613,97 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
     );
   }
 
+  List<Widget> _buildRoomPublicPoolSection(DreamListeningRoom room) {
+    final poolSource = room.availableTracks.isNotEmpty
+        ? room.availableTracks
+        : controller.myUploadedTracks.where((t) => t.visibility == 'public').toList();
+    final queuedIds = room.queue.map((t) => t.id).toSet();
+    final notQueuedYet = poolSource.where((t) => !queuedIds.contains(t.id)).toList();
+
+    return [
+      const SizedBox(height: 12),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              'Nhạc Public từ thành viên (${poolSource.length})',
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: DreamColors.ink,
+              ),
+            ),
+          ),
+          if (notQueuedYet.isNotEmpty)
+            TextButton(
+              key: const Key('enqueue_all_public_btn'),
+              onPressed: () async {
+                for (final t in notQueuedYet) {
+                  await controller.enqueueTrackInActiveRoom(t);
+                }
+              },
+              child: const Text('+ Thêm hết vào hàng chờ'),
+            ),
+        ],
+      ),
+      if (poolSource.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            'Chưa có thành viên nào bật Public bài hát. Vào tab "Profile của tôi" để bật Public.',
+            style: TextStyle(fontSize: 12, color: DreamColors.muted),
+          ),
+        )
+      else
+        ...poolSource.map((pTrack) {
+          final inQueue = queuedIds.contains(pTrack.id);
+          return ListTile(
+            key: Key('room_public_pool_${pTrack.id}'),
+            contentPadding: EdgeInsets.zero,
+            leading: DreamArtwork(
+              seed: pTrack.id,
+              imageUrl: pTrack.coverUrl,
+              width: 42,
+              height: 42,
+              borderRadius: 10,
+            ),
+            title: Text(
+              pTrack.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+            ),
+            subtitle: Text(
+              '${pTrack.artistName} • ${inQueue ? "Đã có trong hàng chờ" : "Public"}',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: inQueue ? const Color(0xFF2E6F1E) : DreamColors.muted,
+              ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!inQueue)
+                  IconButton(
+                    key: Key('pool_enqueue_${pTrack.id}'),
+                    tooltip: 'Thêm vào hàng chờ nhóm',
+                    icon: const Icon(Icons.playlist_add_rounded, color: DreamColors.ink),
+                    onPressed: () => controller.enqueueTrackInActiveRoom(pTrack),
+                  ),
+                IconButton(
+                  key: Key('pool_play_${pTrack.id}'),
+                  tooltip: 'Phát ngay trong nhóm',
+                  icon: const Icon(Icons.play_circle_filled_rounded, color: DreamColors.ink),
+                  onPressed: () => controller.playTrackInActiveRoom(pTrack),
+                ),
+              ],
+            ),
+          );
+        }),
+    ];
+  }
+
   Widget _buildActiveRoom(BuildContext context, DreamListeningRoom room) {
     final track = room.currentTrack;
     const subTabs = [
@@ -796,17 +887,11 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                   ),
                     IconButton(
                       key: const Key('room_play_pause_btn'),
-                      onPressed: track == null
-                          ? null
-                          : (!controller.isSyncingWithRoom
-                              ? () => controller.syncActiveRoom(forceSync: true)
-                              : controller.toggleActiveRoomPlayPause),
+                      onPressed: track == null ? null : controller.toggleActiveRoomPlayPause,
                       icon: Icon(
-                        !controller.isSyncingWithRoom
-                            ? Icons.sync_rounded
-                            : (room.isPlaying
-                                ? Icons.pause_circle_filled_rounded
-                                : Icons.play_circle_fill_rounded),
+                        room.isPlaying
+                            ? Icons.pause_circle_filled_rounded
+                            : Icons.play_circle_fill_rounded,
                         color: track == null ? Colors.white30 : DreamColors.lime,
                         size: 40,
                       ),
@@ -818,6 +903,26 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                   ),
                 ],
               ),
+              if (track != null && !controller.isSyncingWithRoom) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    key: const Key('resync_room_chip'),
+                    avatar: const Icon(Icons.sync_rounded, size: 15, color: DreamColors.ink),
+                    backgroundColor: DreamColors.lime,
+                    label: const Text(
+                      'Bạn đang nghe nhạc khác • Bấm để đồng bộ lại với nhóm',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: DreamColors.ink,
+                      ),
+                    ),
+                    onPressed: () => controller.syncActiveRoom(forceSync: true),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -890,6 +995,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                 ),
               ),
             ),
+          ..._buildRoomPublicPoolSection(room),
           const SizedBox(height: 16),
           const Text(
             'Trò chuyện nhóm',

@@ -1137,6 +1137,11 @@ class InMemoryMusicRepository implements MusicRepository {
         })
         .toList();
 
+    final availableTracks = _tracks.values
+        .where((t) => t.visibility == 'public' && state.memberIds.contains(t.ownerUserId))
+        .map((t) => _hydrateTrack(viewerUserId, t))
+        .toList();
+
     return ListeningRoom(
       id: state.id,
       code: state.code,
@@ -1150,6 +1155,7 @@ class InMemoryMusicRepository implements MusicRepository {
       updatedAt: state.updatedAt.toUtc().toIso8601String(),
       currentTrack: current,
       queue: hydratedQueue,
+      availableTracks: availableTracks,
       members: members,
       messages: List.unmodifiable(state.messages),
     );
