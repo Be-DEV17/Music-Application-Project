@@ -539,3 +539,165 @@ class DreamPaymentOrder {
     );
   }
 }
+
+class DreamPublicProfile {
+  const DreamPublicProfile({
+    required this.userId,
+    required this.displayName,
+    required this.handle,
+    required this.avatarUrl,
+    required this.planTier,
+    required this.isSelf,
+    required this.publicTrackCount,
+    required this.tracks,
+  });
+
+  final String userId;
+  final String displayName;
+  final String handle;
+  final String avatarUrl;
+  final String planTier;
+  final bool isSelf;
+  final int publicTrackCount;
+  final List<DreamTrack> tracks;
+
+  factory DreamPublicProfile.fromJson(Map<String, dynamic> json) {
+    return DreamPublicProfile(
+      userId: json['userId'] as String? ?? '',
+      displayName: json['displayName'] as String? ?? '',
+      handle: json['handle'] as String? ?? '',
+      avatarUrl: json['avatarUrl'] as String? ?? '',
+      planTier: json['planTier'] as String? ?? 'free',
+      isSelf: json['isSelf'] as bool? ?? false,
+      publicTrackCount: (json['publicTrackCount'] as num? ?? 0).toInt(),
+      tracks: (json['tracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DreamRoomMember {
+  const DreamRoomMember({
+    required this.userId,
+    required this.displayName,
+    required this.handle,
+    required this.avatarUrl,
+    required this.isHost,
+    required this.publicTrackCount,
+  });
+
+  final String userId;
+  final String displayName;
+  final String handle;
+  final String avatarUrl;
+  final bool isHost;
+  final int publicTrackCount;
+
+  factory DreamRoomMember.fromJson(Map<String, dynamic> json) {
+    return DreamRoomMember(
+      userId: json['userId'] as String? ?? '',
+      displayName: json['displayName'] as String? ?? '',
+      handle: json['handle'] as String? ?? '',
+      avatarUrl: json['avatarUrl'] as String? ?? '',
+      isHost: json['isHost'] as bool? ?? false,
+      publicTrackCount: (json['publicTrackCount'] as num? ?? 0).toInt(),
+    );
+  }
+}
+
+class DreamRoomMessage {
+  const DreamRoomMessage({
+    required this.id,
+    required this.userId,
+    required this.displayName,
+    required this.message,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String displayName;
+  final String message;
+  final String createdAt;
+
+  factory DreamRoomMessage.fromJson(Map<String, dynamic> json) {
+    return DreamRoomMessage(
+      id: json['id'] as String? ?? '',
+      userId: json['userId'] as String? ?? '',
+      displayName: json['displayName'] as String? ?? '',
+      message: json['message'] as String? ?? '',
+      createdAt: json['createdAt'] as String? ?? '',
+    );
+  }
+}
+
+class DreamListeningRoom {
+  const DreamListeningRoom({
+    required this.id,
+    required this.code,
+    required this.name,
+    required this.hostUserId,
+    required this.hostDisplayName,
+    required this.isActive,
+    required this.isJoined,
+    required this.isPlaying,
+    required this.positionMs,
+    required this.updatedAt,
+    required this.memberCount,
+    required this.currentTrack,
+    required this.queue,
+    required this.members,
+    required this.messages,
+  });
+
+  final String id;
+  final String code;
+  final String name;
+  final String hostUserId;
+  final String hostDisplayName;
+  final bool isActive;
+  final bool isJoined;
+  final bool isPlaying;
+  final int positionMs;
+  final String updatedAt;
+  final int memberCount;
+  final DreamTrack? currentTrack;
+  final List<DreamTrack> queue;
+  final List<DreamRoomMember> members;
+  final List<DreamRoomMessage> messages;
+
+  factory DreamListeningRoom.fromJson(Map<String, dynamic> json) {
+    final currentRaw = json['currentTrack'];
+    final membersList = (json['members'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamRoomMember.fromJson)
+        .toList();
+    return DreamListeningRoom(
+      id: json['id'] as String? ?? '',
+      code: json['code'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      hostUserId: json['hostUserId'] as String? ?? '',
+      hostDisplayName: json['hostDisplayName'] as String? ?? 'Host',
+      isActive: json['isActive'] as bool? ?? true,
+      isJoined: json['isJoined'] as bool? ?? false,
+      isPlaying: json['isPlaying'] as bool? ?? false,
+      positionMs: (json['positionMs'] as num? ?? 0).toInt(),
+      updatedAt: json['updatedAt'] as String? ?? '',
+      memberCount: (json['memberCount'] as num? ?? membersList.length).toInt(),
+      currentTrack: currentRaw is Map<String, dynamic>
+          ? DreamTrack.fromJson(currentRaw)
+          : null,
+      queue: (json['queue'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      members: membersList,
+      messages: (json['messages'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamRoomMessage.fromJson)
+          .toList(),
+    );
+  }
+}

@@ -408,4 +408,188 @@ void main() {
       'lossless',
     );
   });
+
+  test('per-user isolation + listen together rooms + public/private profile tracks', () async {
+    Future<({String userId, String accessToken})> loginOrRegister(
+      String email,
+      String handle,
+      String displayName,
+    ) async {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/v1/auth/register'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'password': 'password123',
+          'displayName': displayName,
+          'handle': handle,
+        }),
+      );
+      expect(res.statusCode, 201);
+      final data =
+          (jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+      final user = data['user'] as Map<String, dynamic>;
+      return (
+        userId: user['id'] as String,
+        accessToken: data['accessToken'] as String,
+      );
+    }
+
+    final userA = await loginOrRegister('hosta@dreammusic.app', 'hosta', 'Host A');
+    final userB = await loginOrRegister('guestb@dreammusic.app', 'guestb', 'Guest B');
+    final mp3 = _fakeMp3Bytes(2048);
+
+    // User A uploads 1 private & 1 public track and downloads 1 track
+    final privUp = await uploadAudio(
+      userA.accessToken,
+      filename: 'a_priv.mp3',
+      bytes: mp3,
+      title: 'Nhạc riêng của A',
+      visibility: 'private',
+    );
+    final pubUp = await uploadAudio(
+      userA.accessToken,
+      filename: 'a_pub.mp3',
+      bytes: mp3,
+      title: 'Nhạc công khai của A',
+      visibility: 'public',
+    );
+    final privId =
+        ((privUp['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+    final pubId =
+        ((pubUp['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    // User A creates a playlist & downloads privId -> strictly isolated from User B
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/playlists'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'title': 'Playlist Riêng A'}),
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/library/downloads/$privId/authorize'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+
+    final discB = await http.get(
+      Uri.parse('$baseUrl/api/v1/discover?mood=for_you'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    final discBData =
+        (jsonDecode(discB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((discBData['featuredTracks'] as List), isEmpty);
+    expect((discBData['tasteMatches'] as List), isEmpty);
+
+    final dlB = await http.get(
+      Uri.parse('$baseUrl/api/v1/library/downloads'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(
+      (((jsonDecode(dlB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items']
+          as List),
+      isEmpty,
+    );
+
+    // Public profile view: User A sees both (2), User B sees only public (1)
+    final profSelf = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/${userA.userId}/profile'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(
+      (((jsonDecode(profSelf.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['tracks'] as List)
+          .length,
+      2,
+    );
+    final profOther = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/${userA.userId}/profile'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    final otherTracks = ((jsonDecode(profOther.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['tracks'] as List;
+    expect(otherTracks.length, 1);
+    expect((otherTracks.first as Map<String, dynamic>)['id'], pubId);
+
+    // Listen Together Room: User A creates, User B joins by code
+    final createRoom = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'name': 'Phòng Đêm Khuya'}),
+    );
+    expect(createRoom.statusCode, 201);
+    final roomData =
+        (jsonDecode(createRoom.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final roomId = roomData['id'] as String;
+    final code = roomData['code'] as String;
+
+    final joinRoom = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/join'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'code': code}),
+    );
+    expect(joinRoom.statusCode, 200);
+
+    // Private track rejected from group room
+    final privEnqueue = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/queue'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'trackId': privId}),
+    );
+    expect(privEnqueue.statusCode, 403);
+
+    // User A switches track 1 from private -> public, plays in room & sends message
+    await http.patch(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'visibility': 'public'}),
+    );
+    final playRoom = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/playback'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'trackId': privId, 'isPlaying': true, 'positionMs': 0}),
+    );
+    expect(playRoom.statusCode, 200);
+
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/messages'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'message': 'Nghe chung nào!'}),
+    );
+
+    // User B syncs room and sees shared public track + chat + 2 members
+    final roomViewB = await http.get(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(roomViewB.statusCode, 200);
+    final bData =
+        (jsonDecode(roomViewB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((bData['members'] as List).length, 2);
+    expect((bData['currentTrack'] as Map<String, dynamic>)['id'], privId);
+    expect(bData['isPlaying'], isTrue);
+    expect((bData['messages'] as List).length, 1);
+
+    // User A toggles track 1 back to private -> hidden in room automatically
+    await http.patch(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'visibility': 'private'}),
+    );
+    final afterPrivViewB = await http.get(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    final afterPrivData =
+        (jsonDecode(afterPrivViewB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(afterPrivData['currentTrack'], isNull);
+
+    // Leave room
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/leave'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/leave'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+  });
 }

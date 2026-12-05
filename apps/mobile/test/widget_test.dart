@@ -17,6 +17,7 @@ http.Client _buildMockHttpClient() {
   final List<Map<String, dynamic>> playlists = [];
   final Set<String> likedIds = {};
   final Set<String> downloadedIds = {};
+  final List<Map<String, dynamic>> rooms = [];
   final List<Map<String, dynamic>> sessions = [
     {
       'id': 'ses_current_1',
@@ -163,6 +164,99 @@ http.Client _buildMockHttpClient() {
     }
     if (path == '/api/v1/tracks/mine') {
       return ok({'items': hydratedTracks()});
+    }
+    if (path.startsWith('/api/v1/tracks/') && request.method == 'PATCH') {
+      final id = path.split('/')[4];
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final idx = tracks.indexWhere((t) => t['id'] == id);
+      if (idx != -1 && body['visibility'] != null) {
+        tracks[idx]['visibility'] = body['visibility'];
+      }
+      return ok(hydratedTracks()[idx]);
+    }
+    if (path.startsWith('/api/v1/users/') && path.endsWith('/profile')) {
+      return ok({
+        'userId': 'usr_minhanh',
+        'displayName': displayName,
+        'handle': handle,
+        'avatarUrl': avatarUrl,
+        'planTier': isPlus ? 'plus' : 'free',
+        'isSelf': true,
+        'publicTrackCount': hydratedTracks().where((t) => t['visibility'] == 'public').length,
+        'tracks': hydratedTracks(),
+      });
+    }
+    if (path == '/api/v1/rooms' && request.method == 'GET') {
+      return ok({'items': rooms});
+    }
+    if (path == '/api/v1/rooms' && request.method == 'POST') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final room = <String, dynamic>{
+        'id': 'room_mock_1',
+        'code': 'DRM101',
+        'name': body['name'] ?? 'Phòng nghe Dream',
+        'hostUserId': 'usr_minhanh',
+        'hostDisplayName': displayName,
+        'isActive': true,
+        'isJoined': true,
+        'isPlaying': false,
+        'positionMs': 0,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        'memberCount': 1,
+        'currentTrack': null,
+        'queue': <Map<String, dynamic>>[],
+        'members': [
+          {
+            'userId': 'usr_minhanh',
+            'displayName': displayName,
+            'handle': handle,
+            'avatarUrl': avatarUrl,
+            'isHost': true,
+            'publicTrackCount':
+                hydratedTracks().where((t) => t['visibility'] == 'public').length,
+          },
+        ],
+        'messages': <Map<String, dynamic>>[],
+      };
+      rooms
+        ..clear()
+        ..add(room);
+      return ok(room, status: 201);
+    }
+    if (path == '/api/v1/rooms/join' && request.method == 'POST') {
+      return ok(rooms.first);
+    }
+    if (path.startsWith('/api/v1/rooms/') && path.endsWith('/leave') && request.method == 'POST') {
+      rooms.clear();
+      return ok({'left': true});
+    }
+    if (path.startsWith('/api/v1/rooms/') && path.endsWith('/playback') && request.method == 'POST') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final room = rooms.first;
+      if (body['trackId'] != null) {
+        final t = hydratedTracks().firstWhere((e) => e['id'] == body['trackId']);
+        room['currentTrack'] = t;
+        final q = room['queue'] as List<Map<String, dynamic>>;
+        if (!q.any((e) => e['id'] == t['id'])) q.add(t);
+      }
+      if (body['isPlaying'] != null) room['isPlaying'] = body['isPlaying'];
+      if (body['positionMs'] != null) room['positionMs'] = body['positionMs'];
+      return ok(room);
+    }
+    if (path.startsWith('/api/v1/rooms/') && path.endsWith('/messages') && request.method == 'POST') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final room = rooms.first;
+      (room['messages'] as List<Map<String, dynamic>>).add({
+        'id': 'rmsg_1',
+        'userId': 'usr_minhanh',
+        'displayName': displayName,
+        'message': body['message'] ?? '',
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+      });
+      return ok(room);
+    }
+    if (path.startsWith('/api/v1/rooms/') && request.method == 'GET') {
+      return ok(rooms.first);
     }
     if (path == '/api/v1/library') {
       return ok({
@@ -382,11 +476,61 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // 5. Profile tab -> Dream.plus QR payment -> Account & Security -> Logout
+    // 5. Profile tab -> Profile Public/Private track toggle -> Listen Together room -> Dream.plus QR -> Account & Security -> Logout
     await tester.tap(find.text('Cá nhân').last);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('header_logout_btn')), findsOneWidget);
     expect(find.byKey(const Key('logout_btn')), findsOneWidget);
+    expect(find.byKey(const Key('profile_profile_tracks_card')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(Key('profile_visibility_toggle_${uploaded.id}')));
+    await tester.tap(find.byKey(Key('profile_visibility_toggle_${uploaded.id}')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Công khai: 1'), findsOneWidget);
+
+    // 5b. Nghe cùng nhau (Nhóm) tab -> Create room, share Public profile track, chat, leave room
+    await tester.tap(find.text('Nghe chung').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('create_room_btn')));
+    await tester.tap(find.byKey(const Key('create_room_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('create_room_name_input')), 'Chill tối nay');
+    await tester.tap(find.byKey(const Key('create_room_confirm_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Chill tối nay'), findsOneWidget);
+    expect(find.text('Mã: DRM101'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('room_subtab_2')));
+    await tester.tap(find.byKey(const Key('room_subtab_2')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(Key('room_profile_room_play_${uploaded.id}')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(Key('room_profile_room_play_${uploaded.id}')));
+    await tester.tap(find.byKey(Key('room_profile_room_play_${uploaded.id}')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('room_subtab_0')));
+    await tester.tap(find.byKey(const Key('room_subtab_0')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('room_chat_input')), 'Cùng chill nhé!');
+    await tester.tap(find.byKey(const Key('room_chat_send_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cùng chill nhé!'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('leave_room_btn')));
+    await tester.tap(find.byKey(const Key('leave_room_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('create_room_btn')), findsOneWidget);
+
+    // Return to Cá nhân tab for Dream.plus QR & Account & Security & Logout
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomNavigationBar),
+        matching: find.byIcon(Icons.person_outline_rounded),
+      ),
+    );
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.byKey(const Key('upgrade_plus_btn')));
     await tester.tap(find.byKey(const Key('upgrade_plus_btn')));

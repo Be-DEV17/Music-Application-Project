@@ -620,3 +620,137 @@ class PaymentOrder {
         'paidAt': paidAt,
       };
 }
+
+class PublicUserProfileView {
+  const PublicUserProfileView({
+    required this.userId,
+    required this.displayName,
+    required this.handle,
+    required this.avatarUrl,
+    required this.planTier,
+    required this.isSelf,
+    required this.tracks,
+  });
+
+  final String userId;
+  final String displayName;
+  final String handle;
+  final String avatarUrl;
+  final String planTier;
+  final bool isSelf;
+  final List<TrackItem> tracks;
+
+  Map<String, dynamic> toJson({String? viewerUserId}) => {
+        'userId': userId,
+        'displayName': displayName,
+        'handle': handle,
+        'avatarUrl': avatarUrl,
+        'planTier': planTier,
+        'isSelf': isSelf,
+        'publicTrackCount': tracks.where((t) => t.visibility == 'public').length,
+        'tracks': tracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+      };
+}
+
+class ListeningRoomMember {
+  const ListeningRoomMember({
+    required this.userId,
+    required this.displayName,
+    required this.handle,
+    required this.avatarUrl,
+    required this.isHost,
+    required this.publicTrackCount,
+  });
+
+  final String userId;
+  final String displayName;
+  final String handle;
+  final String avatarUrl;
+  final bool isHost;
+  final int publicTrackCount;
+
+  Map<String, dynamic> toJson() => {
+        'userId': userId,
+        'displayName': displayName,
+        'handle': handle,
+        'avatarUrl': avatarUrl,
+        'isHost': isHost,
+        'publicTrackCount': publicTrackCount,
+      };
+}
+
+class ListeningRoomMessage {
+  const ListeningRoomMessage({
+    required this.id,
+    required this.userId,
+    required this.displayName,
+    required this.message,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String displayName;
+  final String message;
+  final String createdAt;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'displayName': displayName,
+        'message': message,
+        'createdAt': createdAt,
+      };
+}
+
+class ListeningRoom {
+  const ListeningRoom({
+    required this.id,
+    required this.code,
+    required this.name,
+    required this.hostUserId,
+    required this.hostDisplayName,
+    required this.isActive,
+    required this.isPlaying,
+    required this.positionMs,
+    required this.updatedAt,
+    required this.currentTrack,
+    required this.queue,
+    required this.members,
+    required this.messages,
+    this.isJoined = false,
+  });
+
+  final String id;
+  final String code;
+  final String name;
+  final String hostUserId;
+  final String hostDisplayName;
+  final bool isActive;
+  final bool isPlaying;
+  final int positionMs;
+  final String updatedAt;
+  final TrackItem? currentTrack;
+  final List<TrackItem> queue;
+  final List<ListeningRoomMember> members;
+  final List<ListeningRoomMessage> messages;
+  final bool isJoined;
+
+  Map<String, dynamic> toJson({String? viewerUserId}) => {
+        'id': id,
+        'code': code,
+        'name': name,
+        'hostUserId': hostUserId,
+        'hostDisplayName': hostDisplayName,
+        'isActive': isActive,
+        'isJoined': isJoined,
+        'isPlaying': isPlaying,
+        'positionMs': positionMs,
+        'updatedAt': updatedAt,
+        'memberCount': members.length,
+        'currentTrack': currentTrack?.toJson(viewerUserId: viewerUserId),
+        'queue': queue.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'members': members.map((m) => m.toJson()).toList(),
+        'messages': messages.map((m) => m.toJson()).toList(),
+      };
+}

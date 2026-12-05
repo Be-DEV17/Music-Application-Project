@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import '../widgets/profile_visibility_tracks_card.dart';
 import 'account_security_screen.dart';
 import 'plus_payment_screen.dart';
+import 'upload_track_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.controller});
@@ -325,6 +327,19 @@ class ProfileScreen extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 20),
+            ProfileVisibilityTracksCard(
+              controller: controller,
+              keyPrefix: 'profile',
+              title: 'Nhạc trong Profile của tôi',
+              onUploadTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => UploadTrackScreen(controller: controller),
+                  ),
+                );
+              },
+            ),
             const SizedBox(height: 22),
             const Text(
               'Trải nghiệm của bạn',
@@ -335,6 +350,15 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
+            _SettingRow(
+              key: const Key('profile_listen_together_row'),
+              icon: Icons.groups_rounded,
+              title: 'Nghe nhạc cùng nhau (Nhóm)',
+              trailingText: controller.activeRoom != null
+                  ? controller.activeRoom!.name
+                  : '${controller.availableRooms.length} phòng',
+              onTap: () => controller.setTab(2),
+            ),
             _SettingRow(
               key: const Key('account_security_row'),
               icon: Icons.person_outline_rounded,

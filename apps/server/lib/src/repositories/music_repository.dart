@@ -44,6 +44,20 @@ class PaymentOrderMutationResult {
   final UserProfile? user;
 }
 
+class RoomMutationResult {
+  const RoomMutationResult({
+    required this.status,
+    this.room,
+    this.errorCode,
+    this.errorMessage,
+  });
+
+  final MutationStatus status;
+  final ListeningRoom? room;
+  final String? errorCode;
+  final String? errorMessage;
+}
+
 /// Data access contract implemented by both PostgreSQL and InMemory repositories.
 abstract class MusicRepository {
   // --- Auth & Account ---
@@ -190,7 +204,7 @@ abstract class MusicRepository {
     required String userId,
     required String title,
     String description = '',
-    bool isPublic = true,
+    bool isPublic = false,
   });
   Future<PlaylistMutationResult> updatePlaylist({
     required String userId,
@@ -214,4 +228,45 @@ abstract class MusicRepository {
     required String playlistId,
   });
   Future<MutationStatus> deletePlaylist(String userId, String playlistId);
+
+  // --- User Profiles & Listen Together Groups ---
+  Future<PublicUserProfileView?> getPublicUserProfile(
+    String viewerUserId,
+    String targetUserId,
+  );
+  Future<List<ListeningRoom>> listListeningRooms(String userId);
+  Future<ListeningRoom> createListeningRoom({
+    required String userId,
+    required String name,
+  });
+  Future<RoomMutationResult> joinListeningRoom({
+    required String userId,
+    String? roomId,
+    String? code,
+  });
+  Future<RoomMutationResult> getListeningRoom({
+    required String userId,
+    required String roomId,
+  });
+  Future<RoomMutationResult> leaveListeningRoom({
+    required String userId,
+    required String roomId,
+  });
+  Future<RoomMutationResult> enqueueTrackInRoom({
+    required String userId,
+    required String roomId,
+    required String trackId,
+  });
+  Future<RoomMutationResult> updateRoomPlayback({
+    required String userId,
+    required String roomId,
+    String? trackId,
+    bool? isPlaying,
+    int? positionMs,
+  });
+  Future<RoomMutationResult> sendRoomMessage({
+    required String userId,
+    required String roomId,
+    required String message,
+  });
 }

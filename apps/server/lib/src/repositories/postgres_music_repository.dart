@@ -109,6 +109,38 @@ class PostgresMusicRepository implements MusicRepository {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS listening_rooms (
+        id TEXT PRIMARY KEY,
+        code TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        current_track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
+        is_playing BOOLEAN NOT NULL DEFAULT FALSE,
+        position_ms INT NOT NULL DEFAULT 0,
+        queue_track_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS listening_room_members (
+        room_id TEXT NOT NULL REFERENCES listening_rooms(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (room_id, user_id)
+      )
+    ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS listening_room_messages (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL REFERENCES listening_rooms(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        message TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
     // Remove legacy mock tracks/playlists that have no physical audio file
     await _pool.execute(
       "DELETE FROM tracks WHERE owner_user_id IS NULL AND audio_path LIKE '/api/v1/tracks/%/audio'",
@@ -577,7 +609,13 @@ class PostgresMusicRepository implements MusicRepository {
     }).toList();
 
     final tasteMatches = await getTasteMatches(userId: userId, moodSlug: moodSlug);
-    final tracks = await _queryTracks(viewerUserId: userId, moodFilter: moodSlug);
+    final tracks = userId.isEmpty
+        ? const <TrackItem>[]
+        : await _queryTracks(
+            viewerUserId: userId,
+            onlyOwnedBy: userId,
+            moodFilter: moodSlug,
+          );
 
     return DiscoverPayload(
       moods: moods,
@@ -1368,7 +1406,7 @@ class PostgresMusicRepository implements MusicRepository {
     required String userId,
     required String title,
     String description = '',
-    bool isPublic = true,
+    bool isPublic = false,
   }) async {
     final id = 'pl_${DateTime.now().microsecondsSinceEpoch}';
     final coverUrl = 'https://picsum.photos/seed/$id/400/400';
@@ -1717,6 +1755,450 @@ class PostgresMusicRepository implements MusicRepository {
       isDownloaded: m['is_downloaded'] as bool? ?? false,
       moodSlug: m['mood_slug'] as String? ?? 'for_you',
       isPublic: m['is_public'] as bool? ?? true,
+    );
+  }
+
+  @override
+  Future<PublicUserProfileView?> getPublicUserProfile(
+    String viewerUserId,
+    String targetUserId,
+  ) async {
+    final userRows = await _pool.execute(
+      Sql.named('''
+        SELECT id, display_name, handle, avatar_url, plan_tier
+        FROM users
+        WHERE id = @targetId
+        LIMIT 1
+      '''),
+      parameters: {'targetId': targetUserId},
+    );
+    if (userRows.isEmpty) return null;
+    final u = userRows.first.toColumnMap();
+    final isSelf = viewerUserId == targetUserId;
+    final allOwned = await _queryTracks(
+      viewerUserId: viewerUserId,
+      onlyOwnedBy: targetUserId,
+    );
+    final visible = isSelf
+        ? allOwned
+        : allOwned.where((t) => t.visibility == 'public').toList();
+    return PublicUserProfileView(
+      userId: u['id'] as String,
+      displayName: u['display_name'] as String,
+      handle: u['handle'] as String,
+      avatarUrl: u['avatar_url'] as String? ?? '',
+      planTier: u['plan_tier'] as String? ?? 'free',
+      isSelf: isSelf,
+      tracks: visible,
+    );
+  }
+
+  Future<ListeningRoom?> _loadListeningRoom(String viewerUserId, String roomId) async {
+    final roomRows = await _pool.execute(
+      Sql.named('''
+        SELECT r.*, h.display_name AS host_display_name
+        FROM listening_rooms r
+        JOIN users h ON h.id = r.host_user_id
+        WHERE r.id = @roomId AND r.is_active = TRUE
+        LIMIT 1
+      '''),
+      parameters: {'roomId': roomId},
+    );
+    if (roomRows.isEmpty) return null;
+    final m = roomRows.first.toColumnMap();
+
+    final currentTrackId = m['current_track_id'] as String?;
+    TrackItem? currentTrack;
+    if (currentTrackId != null && currentTrackId.isNotEmpty) {
+      final t = await getTrack(viewerUserId, currentTrackId);
+      if (t != null && t.visibility == 'public') {
+        currentTrack = t;
+      }
+    }
+
+    final rawQueue = m['queue_track_ids'];
+    final decodedQueue = rawQueue is String ? jsonDecode(rawQueue) : rawQueue;
+    final queueIds = decodedQueue is List
+        ? decodedQueue.map((e) => e.toString()).toList()
+        : <String>[];
+    final queueTracks = <TrackItem>[];
+    for (final qid in queueIds) {
+      final qt = await getTrack(viewerUserId, qid);
+      if (qt != null && qt.visibility == 'public') {
+        queueTracks.add(qt);
+      }
+    }
+
+    final memberRows = await _pool.execute(
+      Sql.named('''
+        SELECT u.id, u.display_name, u.handle, u.avatar_url,
+               (u.id = r.host_user_id) AS is_host,
+               (SELECT COUNT(*)::int FROM tracks t WHERE t.owner_user_id = u.id AND t.visibility = 'public') AS public_track_count
+        FROM listening_room_members m
+        JOIN listening_rooms r ON r.id = m.room_id
+        JOIN users u ON u.id = m.user_id
+        WHERE m.room_id = @roomId
+        ORDER BY m.joined_at ASC
+      '''),
+      parameters: {'roomId': roomId},
+    );
+    final members = memberRows.map((r) {
+      final row = r.toColumnMap();
+      return ListeningRoomMember(
+        userId: row['id'] as String,
+        displayName: row['display_name'] as String,
+        handle: row['handle'] as String,
+        avatarUrl: row['avatar_url'] as String? ?? '',
+        isHost: row['is_host'] as bool? ?? false,
+        publicTrackCount: (row['public_track_count'] as num? ?? 0).toInt(),
+      );
+    }).toList();
+
+    final msgRows = await _pool.execute(
+      Sql.named('''
+        SELECT msg.id, msg.user_id, u.display_name, msg.message, msg.created_at
+        FROM listening_room_messages msg
+        JOIN users u ON u.id = msg.user_id
+        WHERE msg.room_id = @roomId
+        ORDER BY msg.created_at DESC
+        LIMIT 30
+      '''),
+      parameters: {'roomId': roomId},
+    );
+    final messages = msgRows.reversed.map((r) {
+      final row = r.toColumnMap();
+      final created = row['created_at'];
+      return ListeningRoomMessage(
+        id: row['id'] as String,
+        userId: row['user_id'] as String,
+        displayName: row['display_name'] as String,
+        message: row['message'] as String,
+        createdAt: created is DateTime ? created.toUtc().toIso8601String() : '',
+      );
+    }).toList();
+
+    final updated = m['updated_at'];
+    return ListeningRoom(
+      id: m['id'] as String,
+      code: m['code'] as String,
+      name: m['name'] as String,
+      hostUserId: m['host_user_id'] as String,
+      hostDisplayName: m['host_display_name'] as String? ?? 'Host',
+      isActive: m['is_active'] as bool? ?? true,
+      isJoined: members.any((mem) => mem.userId == viewerUserId),
+      isPlaying: currentTrack != null && (m['is_playing'] as bool? ?? false),
+      positionMs: (m['position_ms'] as num? ?? 0).toInt(),
+      updatedAt: updated is DateTime ? updated.toUtc().toIso8601String() : '',
+      currentTrack: currentTrack,
+      queue: queueTracks,
+      members: members,
+      messages: messages,
+    );
+  }
+
+  Future<bool> _isRoomMember(String roomId, String userId) async {
+    final rows = await _pool.execute(
+      Sql.named(
+        'SELECT 1 FROM listening_room_members WHERE room_id = @roomId AND user_id = @userId LIMIT 1',
+      ),
+      parameters: {'roomId': roomId, 'userId': userId},
+    );
+    return rows.isNotEmpty;
+  }
+
+  @override
+  Future<List<ListeningRoom>> listListeningRooms(String userId) async {
+    final rows = await _pool.execute(
+      '''
+        SELECT id FROM listening_rooms
+        WHERE is_active = TRUE
+        ORDER BY updated_at DESC
+        LIMIT 30
+      ''',
+    );
+    final rooms = <ListeningRoom>[];
+    for (final r in rows) {
+      final room = await _loadListeningRoom(userId, r.toColumnMap()['id'] as String);
+      if (room != null) rooms.add(room);
+    }
+    return rooms;
+  }
+
+  @override
+  Future<ListeningRoom> createListeningRoom({
+    required String userId,
+    required String name,
+  }) async {
+    final micros = DateTime.now().microsecondsSinceEpoch;
+    final id = 'room_$micros';
+    final codeSuffix = (micros % 9000 + 1000).toString();
+    final code = 'DRM$codeSuffix';
+    final cleanName = name.trim().isEmpty ? 'Phòng nghe Dream' : name.trim();
+
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO listening_rooms (id, code, name, host_user_id)
+        VALUES (@id, @code, @name, @hostUserId)
+      '''),
+      parameters: {
+        'id': id,
+        'code': code,
+        'name': cleanName,
+        'hostUserId': userId,
+      },
+    );
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO listening_room_members (room_id, user_id)
+        VALUES (@roomId, @userId)
+        ON CONFLICT DO NOTHING
+      '''),
+      parameters: {'roomId': id, 'userId': userId},
+    );
+    return (await _loadListeningRoom(userId, id))!;
+  }
+
+  @override
+  Future<RoomMutationResult> joinListeningRoom({
+    required String userId,
+    String? roomId,
+    String? code,
+  }) async {
+    String? targetId;
+    if (roomId != null && roomId.trim().isNotEmpty) {
+      final rows = await _pool.execute(
+        Sql.named('SELECT id FROM listening_rooms WHERE id = @id AND is_active = TRUE LIMIT 1'),
+        parameters: {'id': roomId.trim()},
+      );
+      if (rows.isNotEmpty) targetId = rows.first.toColumnMap()['id'] as String;
+    } else if (code != null && code.trim().isNotEmpty) {
+      final rows = await _pool.execute(
+        Sql.named(
+          'SELECT id FROM listening_rooms WHERE UPPER(code) = UPPER(@code) AND is_active = TRUE LIMIT 1',
+        ),
+        parameters: {'code': code.trim()},
+      );
+      if (rows.isNotEmpty) targetId = rows.first.toColumnMap()['id'] as String;
+    }
+    if (targetId == null) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO listening_room_members (room_id, user_id)
+        VALUES (@roomId, @userId)
+        ON CONFLICT DO NOTHING
+      '''),
+      parameters: {'roomId': targetId, 'userId': userId},
+    );
+    await _pool.execute(
+      Sql.named('UPDATE listening_rooms SET updated_at = NOW() WHERE id = @roomId'),
+      parameters: {'roomId': targetId},
+    );
+    final loaded = await _loadListeningRoom(userId, targetId);
+    return RoomMutationResult(status: MutationStatus.ok, room: loaded);
+  }
+
+  @override
+  Future<RoomMutationResult> getListeningRoom({
+    required String userId,
+    required String roomId,
+  }) async {
+    final loaded = await _loadListeningRoom(userId, roomId);
+    if (loaded == null) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    if (!loaded.isJoined) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'NOT_A_MEMBER',
+        errorMessage: 'Bạn chưa tham gia phòng nghe này.',
+      );
+    }
+    return RoomMutationResult(status: MutationStatus.ok, room: loaded);
+  }
+
+  @override
+  Future<RoomMutationResult> leaveListeningRoom({
+    required String userId,
+    required String roomId,
+  }) async {
+    final loaded = await _loadListeningRoom(userId, roomId);
+    if (loaded == null) {
+      return const RoomMutationResult(status: MutationStatus.notFound);
+    }
+    await _pool.execute(
+      Sql.named('DELETE FROM listening_room_members WHERE room_id = @roomId AND user_id = @userId'),
+      parameters: {'roomId': roomId, 'userId': userId},
+    );
+    final remaining = await _pool.execute(
+      Sql.named('SELECT user_id FROM listening_room_members WHERE room_id = @roomId ORDER BY joined_at ASC'),
+      parameters: {'roomId': roomId},
+    );
+    if (remaining.isEmpty) {
+      await _pool.execute(
+        Sql.named('UPDATE listening_rooms SET is_active = FALSE, is_playing = FALSE, updated_at = NOW() WHERE id = @roomId'),
+        parameters: {'roomId': roomId},
+      );
+    } else if (loaded.hostUserId == userId) {
+      final nextHost = remaining.first.toColumnMap()['user_id'] as String;
+      await _pool.execute(
+        Sql.named('UPDATE listening_rooms SET host_user_id = @nextHost, updated_at = NOW() WHERE id = @roomId'),
+        parameters: {'roomId': roomId, 'nextHost': nextHost},
+      );
+    }
+    return const RoomMutationResult(status: MutationStatus.ok);
+  }
+
+  @override
+  Future<RoomMutationResult> enqueueTrackInRoom({
+    required String userId,
+    required String roomId,
+    required String trackId,
+  }) async {
+    final room = await _loadListeningRoom(userId, roomId);
+    if (room == null) return const RoomMutationResult(status: MutationStatus.notFound);
+    if (!await _isRoomMember(roomId, userId)) {
+      return const RoomMutationResult(status: MutationStatus.forbidden);
+    }
+    final track = await getTrack(userId, trackId);
+    if (track == null) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'TRACK_NOT_FOUND',
+        errorMessage: 'Không tìm thấy bài hát.',
+      );
+    }
+    if (track.visibility != 'public') {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'TRACK_PRIVATE',
+        errorMessage: 'Chỉ có thể chia sẻ bài hát đang ở chế độ Công khai (Public).',
+      );
+    }
+    final queueIds = room.queue.map((t) => t.id).toList();
+    if (!queueIds.contains(trackId)) {
+      queueIds.add(trackId);
+    }
+    final shouldStart = room.currentTrack == null;
+    await _pool.execute(
+      Sql.named('''
+        UPDATE listening_rooms
+        SET queue_track_ids = @queue::jsonb,
+            current_track_id = CASE WHEN @shouldStart THEN @trackId ELSE current_track_id END,
+            is_playing = CASE WHEN @shouldStart THEN TRUE ELSE is_playing END,
+            position_ms = CASE WHEN @shouldStart THEN 0 ELSE position_ms END,
+            updated_at = NOW()
+        WHERE id = @roomId
+      '''),
+      parameters: {
+        'roomId': roomId,
+        'queue': jsonEncode(queueIds),
+        'trackId': trackId,
+        'shouldStart': shouldStart,
+      },
+    );
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: await _loadListeningRoom(userId, roomId),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> updateRoomPlayback({
+    required String userId,
+    required String roomId,
+    String? trackId,
+    bool? isPlaying,
+    int? positionMs,
+  }) async {
+    final room = await _loadListeningRoom(userId, roomId);
+    if (room == null) return const RoomMutationResult(status: MutationStatus.notFound);
+    if (!await _isRoomMember(roomId, userId)) {
+      return const RoomMutationResult(status: MutationStatus.forbidden);
+    }
+    final queueIds = room.queue.map((t) => t.id).toList();
+    if (trackId != null) {
+      final track = await getTrack(userId, trackId);
+      if (track == null) {
+        return const RoomMutationResult(status: MutationStatus.notFound);
+      }
+      if (track.visibility != 'public') {
+        return const RoomMutationResult(
+          status: MutationStatus.forbidden,
+          errorCode: 'TRACK_PRIVATE',
+          errorMessage: 'Bài hát phải ở chế độ Công khai (Public) để phát trong nhóm.',
+        );
+      }
+      if (!queueIds.contains(trackId)) {
+        queueIds.add(trackId);
+      }
+    }
+    await _pool.execute(
+      Sql.named('''
+        UPDATE listening_rooms
+        SET current_track_id = COALESCE(@trackId, current_track_id),
+            is_playing = COALESCE(@isPlaying, is_playing),
+            position_ms = COALESCE(@positionMs, position_ms),
+            queue_track_ids = @queue::jsonb,
+            updated_at = NOW()
+        WHERE id = @roomId
+      '''),
+      parameters: {
+        'roomId': roomId,
+        'trackId': trackId,
+        'isPlaying': isPlaying,
+        'positionMs': positionMs == null ? null : (positionMs < 0 ? 0 : positionMs),
+        'queue': jsonEncode(queueIds),
+      },
+    );
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: await _loadListeningRoom(userId, roomId),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> sendRoomMessage({
+    required String userId,
+    required String roomId,
+    required String message,
+  }) async {
+    final room = await _loadListeningRoom(userId, roomId);
+    if (room == null) return const RoomMutationResult(status: MutationStatus.notFound);
+    if (!await _isRoomMember(roomId, userId)) {
+      return const RoomMutationResult(status: MutationStatus.forbidden);
+    }
+    final clean = message.trim();
+    if (clean.isNotEmpty) {
+      await _pool.execute(
+        Sql.named('''
+          INSERT INTO listening_room_messages (id, room_id, user_id, message)
+          VALUES (@id, @roomId, @userId, @message)
+        '''),
+        parameters: {
+          'id': 'rmsg_${DateTime.now().microsecondsSinceEpoch}',
+          'roomId': roomId,
+          'userId': userId,
+          'message': clean,
+        },
+      );
+      await _pool.execute(
+        Sql.named('UPDATE listening_rooms SET updated_at = NOW() WHERE id = @roomId'),
+        parameters: {'roomId': roomId},
+      );
+    }
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: await _loadListeningRoom(userId, roomId),
     );
   }
 }

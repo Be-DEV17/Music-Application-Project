@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'screens/auth_screen.dart';
 import 'screens/discover_screen.dart';
 import 'screens/library_screen.dart';
+import 'screens/listen_together_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/search_screen.dart';
 import 'services/dream_api_client.dart';
@@ -65,6 +66,7 @@ class DreamHomeShell extends StatelessWidget {
     final screens = [
       DiscoverScreen(controller: controller),
       SearchScreen(controller: controller),
+      ListenTogetherScreen(controller: controller),
       LibraryScreen(controller: controller),
       ProfileScreen(controller: controller),
     ];
@@ -100,8 +102,8 @@ class DreamHomeShell extends StatelessWidget {
                     elevation: 0,
                     selectedItemColor: DreamColors.ink,
                     unselectedItemColor: DreamColors.muted,
-                    selectedFontSize: 11.5,
-                    unselectedFontSize: 11.5,
+                    selectedFontSize: 11,
+                    unselectedFontSize: 11,
                     selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
                     items: const [
                       BottomNavigationBarItem(
@@ -112,6 +114,11 @@ class DreamHomeShell extends StatelessWidget {
                       BottomNavigationBarItem(
                         icon: Icon(Icons.search_rounded),
                         label: 'Tìm kiếm',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.groups_outlined),
+                        activeIcon: Icon(Icons.groups_rounded),
+                        label: 'Nghe chung',
                       ),
                       BottomNavigationBarItem(
                         icon: Icon(Icons.library_music_outlined),

@@ -1,0 +1,860 @@
+import 'package:material_ui/material_ui.dart';
+import '../models/dream_models.dart';
+import '../state/dream_app_controller.dart';
+import '../theme/dream_theme.dart';
+import '../widgets/dream_artwork.dart';
+import '../widgets/profile_visibility_tracks_card.dart';
+import 'upload_track_screen.dart';
+
+class ListenTogetherScreen extends StatefulWidget {
+  const ListenTogetherScreen({super.key, required this.controller});
+
+  final DreamAppController controller;
+
+  @override
+  State<ListenTogetherScreen> createState() => _ListenTogetherScreenState();
+}
+
+class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
+  final _joinCodeCtrl = TextEditingController();
+  final _chatCtrl = TextEditingController();
+  int _roomSubTab = 0; // 0: Queue & Chat, 1: Members, 2: My Profile Tracks
+
+  DreamAppController get controller => widget.controller;
+
+  @override
+  void dispose() {
+    _joinCodeCtrl.dispose();
+    _chatCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _showCreateRoomDialog() async {
+    final roomName = await showDialog<String>(
+      context: context,
+      builder: (_) => const _CreateRoomDialog(),
+    );
+    if (roomName == null) return;
+    try {
+      await controller.createAndJoinRoom(
+        roomName.isEmpty ? 'Phòng nghe Dream' : roomName,
+      );
+      if (mounted) setState(() => _roomSubTab = 0);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
+  Future<void> _joinByCode() async {
+    final code = _joinCodeCtrl.text.trim();
+    if (code.isEmpty) return;
+    try {
+      await controller.joinRoom(code: code);
+      _joinCodeCtrl.clear();
+      if (mounted) setState(() => _roomSubTab = 0);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
+  Future<void> _joinById(String roomId) async {
+    try {
+      await controller.joinRoom(roomId: roomId);
+      if (mounted) setState(() => _roomSubTab = 0);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
+  Future<void> _openMemberProfileSheet(DreamRoomMember member) async {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: FutureBuilder<DreamPublicProfile>(
+          future: controller.fetchMemberProfile(member.userId),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const SizedBox(
+                height: 240,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            if (snapshot.hasError || !snapshot.hasData) {
+              return SizedBox(
+                height: 200,
+                child: Center(
+                  child: Text('Không tải được hồ sơ (${snapshot.error}).'),
+                ),
+              );
+            }
+            final profile = snapshot.data!;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      DreamArtwork(
+                        seed: profile.userId,
+                        imageUrl: profile.avatarUrl,
+                        width: 52,
+                        height: 52,
+                        borderRadius: 26,
+                        icon: Icons.person_rounded,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              profile.displayName,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: DreamColors.ink,
+                              ),
+                            ),
+                            Text(
+                              '@${profile.handle} • ${profile.publicTrackCount} bài Public',
+                              style: const TextStyle(fontSize: 12.5, color: DreamColors.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    profile.isSelf
+                        ? 'Bài nhạc trong Profile của bạn'
+                        : 'Bài nhạc Public của ${profile.displayName}',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: DreamColors.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (profile.tracks.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'Chưa có bài nhạc công khai nào trong hồ sơ này.',
+                        style: TextStyle(color: DreamColors.muted),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: profile.tracks.length,
+                        itemBuilder: (_, index) {
+                          final track = profile.tracks[index];
+                          final isPub = track.visibility == 'public';
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: DreamArtwork(
+                              seed: track.id,
+                              imageUrl: track.coverUrl,
+                              width: 44,
+                              height: 44,
+                              borderRadius: 10,
+                            ),
+                            title: Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              '${track.artistName} • ${isPub ? "Public" : "Private"}',
+                              style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (profile.isSelf)
+                                  IconButton(
+                                    tooltip: isPub ? 'Chuyển Private' : 'Chuyển Public',
+                                    icon: Icon(
+                                      isPub ? Icons.public_rounded : Icons.lock_outline_rounded,
+                                      size: 20,
+                                      color: DreamColors.ink,
+                                    ),
+                                    onPressed: () async {
+                                      await controller.toggleTrackVisibility(track);
+                                      if (ctx.mounted) Navigator.of(ctx).pop();
+                                    },
+                                  ),
+                                if (isPub)
+                                  FilledButton(
+                                    onPressed: () async {
+                                      await controller.playTrackInActiveRoom(track);
+                                      if (ctx.mounted) Navigator.of(ctx).pop();
+                                    },
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: DreamColors.lime,
+                                      foregroundColor: DreamColors.ink,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    ),
+                                    child: const Text('Phát', style: TextStyle(fontWeight: FontWeight.w800)),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _sendChat() async {
+    final text = _chatCtrl.text.trim();
+    if (text.isEmpty) return;
+    _chatCtrl.clear();
+    await controller.sendActiveRoomMessage(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final room = controller.activeRoom;
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: () async {
+          if (controller.activeRoom != null) {
+            await controller.syncActiveRoom();
+          } else {
+            await controller.refreshRooms();
+          }
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 170),
+          child: room == null ? _buildLobby(context) : _buildActiveRoom(context, room),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLobby(BuildContext context) {
+    final rooms = controller.availableRooms;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Nghe cùng nhau',
+                    style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.9,
+                      color: DreamColors.ink,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Tạo nhóm nghe nhạc & bật Public nhạc từ Profile của bạn.',
+                    style: TextStyle(fontSize: 13, color: DreamColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Làm mới danh sách phòng',
+              onPressed: controller.refreshRooms,
+              icon: const Icon(Icons.refresh_rounded, color: DreamColors.ink),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: DreamColors.darkCard,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Phòng nghe nhóm',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Mỗi tài khoản giữ kho nhạc riêng. Chuyển bài sang Public trong Profile để nghe chung.',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const Key('create_room_btn'),
+                      onPressed: controller.isRoomBusy ? null : _showCreateRoomDialog,
+                      icon: const Icon(Icons.groups_rounded, size: 18),
+                      label: const Text(
+                        'Tạo phòng mới',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DreamColors.lime,
+                        foregroundColor: DreamColors.ink,
+                        shape: const StadiumBorder(),
+                        elevation: 0,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('join_room_code_input'),
+                      controller: _joinCodeCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      decoration: InputDecoration(
+                        hintText: 'Nhập mã phòng (VD: DRM101)',
+                        hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.12),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    key: const Key('join_room_code_btn'),
+                    onPressed: controller.isRoomBusy ? null : _joinByCode,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: DreamColors.ink,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: const Text('Tham gia', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Phòng đang hoạt động',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: DreamColors.ink),
+        ),
+        const SizedBox(height: 10),
+        if (rooms.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: DreamColors.surfaceSoft,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Text(
+              'Chưa có phòng nghe nào đang mở. Hãy tạo phòng mới ở trên!',
+              style: TextStyle(color: DreamColors.muted, fontSize: 13),
+            ),
+          )
+        else
+          ...rooms.map(
+            (r) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Container(
+                key: Key('room_card_${r.id}'),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: DreamColors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: DreamColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: DreamColors.pastelLavender,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(Icons.spatial_audio_rounded, color: DreamColors.ink),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            r.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Mã: ${r.code} • Host: ${r.hostDisplayName} • ${r.memberCount} thành viên',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                          ),
+                          if (r.currentTrack != null)
+                            Text(
+                              'Đang phát: ${r.currentTrack!.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: DreamColors.ink,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      key: Key('join_room_btn_${r.id}'),
+                      onPressed: () => _joinById(r.id),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: DreamColors.lime,
+                        foregroundColor: DreamColors.ink,
+                      ),
+                      child: const Text('Vào', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 18),
+        ProfileVisibilityTracksCard(
+          controller: controller,
+          keyPrefix: 'group_lobby',
+          title: 'Public / Private nhạc trong Profile của tôi',
+          onUploadTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => UploadTrackScreen(controller: controller),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActiveRoom(BuildContext context, DreamListeningRoom room) {
+    final track = room.currentTrack;
+    const subTabs = [
+      (0, 'Hàng chờ & Chat'),
+      (1, 'Thành viên'),
+      (2, 'Profile của tôi'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    room.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: DreamColors.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: DreamColors.lime,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'Mã: ${room.code}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: DreamColors.ink,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${room.members.length} thành viên • Host: ${room.hostDisplayName}',
+                        style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              key: const Key('sync_room_btn'),
+              tooltip: 'Đồng bộ phòng',
+              onPressed: controller.syncActiveRoom,
+              icon: const Icon(Icons.sync_rounded, color: DreamColors.ink),
+            ),
+            TextButton(
+              key: const Key('leave_room_btn'),
+              onPressed: controller.leaveActiveRoom,
+              child: const Text(
+                'Rời phòng',
+                style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: DreamColors.darkCard,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  DreamArtwork(
+                    seed: track?.id ?? room.id,
+                    imageUrl: track?.coverUrl ?? '',
+                    width: 60,
+                    height: 60,
+                    borderRadius: 14,
+                    icon: Icons.music_note_rounded,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          track?.title ?? 'Chưa có bài nhạc nào đang phát',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          track != null
+                              ? '${track.artistName} • ${room.isPlaying ? "Đang phát cùng nhóm" : "Đang tạm dừng"}'
+                              : 'Mở tab Profile của tôi để bật Public & phát nhạc',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.72),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('room_play_pause_btn'),
+                    onPressed: track == null ? null : controller.toggleActiveRoomPlayPause,
+                    icon: Icon(
+                      room.isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
+                      color: track == null ? Colors.white30 : DreamColors.lime,
+                      size: 40,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('room_next_btn'),
+                    onPressed: room.queue.isEmpty ? null : controller.nextTrackInActiveRoom,
+                    icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 28),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: subTabs.map((tab) {
+              final selected = _roomSubTab == tab.$1;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  key: Key('room_subtab_${tab.$1}'),
+                  label: Text(tab.$2),
+                  selected: selected,
+                  showCheckmark: false,
+                  selectedColor: DreamColors.ink,
+                  backgroundColor: DreamColors.surfaceSoft,
+                  labelStyle: TextStyle(
+                    color: selected ? Colors.white : DreamColors.ink,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                  ),
+                  onSelected: (_) => setState(() => _roomSubTab = tab.$1),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (_roomSubTab == 0) ...[
+          const Text(
+            'Hàng chờ công khai của nhóm',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+          ),
+          const SizedBox(height: 8),
+          if (room.queue.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Hàng chờ trống. Vào tab "Profile của tôi" hoặc bấm vào thành viên để chọn bài Public.',
+                style: TextStyle(fontSize: 12.5, color: DreamColors.muted),
+              ),
+            )
+          else
+            ...room.queue.map(
+              (qTrack) => ListTile(
+                key: Key('room_queue_track_${qTrack.id}'),
+                contentPadding: EdgeInsets.zero,
+                leading: DreamArtwork(
+                  seed: qTrack.id,
+                  imageUrl: qTrack.coverUrl,
+                  width: 44,
+                  height: 44,
+                  borderRadius: 10,
+                ),
+                title: Text(
+                  qTrack.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  '${qTrack.artistName} • Public',
+                  style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.play_arrow_rounded, color: DreamColors.ink),
+                  onPressed: () => controller.playTrackInActiveRoom(qTrack),
+                ),
+              ),
+            ),
+          const SizedBox(height: 16),
+          const Text(
+            'Trò chuyện nhóm',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: DreamColors.surfaceSoft,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (room.messages.isEmpty)
+                  const Text(
+                    'Chưa có tin nhắn nào. Hãy gửi lời chào đến cả nhóm!',
+                    style: TextStyle(fontSize: 12.5, color: DreamColors.muted),
+                  )
+                else
+                  ...room.messages.map(
+                    (msg) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text.rich(
+                        TextSpan(
+                          style: const TextStyle(fontSize: 13, color: DreamColors.ink),
+                          children: [
+                            TextSpan(
+                              text: '${msg.displayName}: ',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            TextSpan(text: msg.message),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('room_chat_input'),
+                        controller: _chatCtrl,
+                        decoration: InputDecoration(
+                          hintText: 'Nhắn tin trong nhóm...',
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      key: const Key('room_chat_send_btn'),
+                      onPressed: _sendChat,
+                      icon: const Icon(Icons.send_rounded, color: DreamColors.ink),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ] else if (_roomSubTab == 1) ...[
+          const Text(
+            'Thành viên trong nhóm',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+          ),
+          const SizedBox(height: 8),
+          ...room.members.map(
+            (m) => ListTile(
+              key: Key('room_member_${m.userId}'),
+              contentPadding: EdgeInsets.zero,
+              leading: DreamArtwork(
+                seed: m.userId,
+                imageUrl: m.avatarUrl,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                icon: Icons.person_rounded,
+              ),
+              title: Text(
+                '${m.displayName}${m.isHost ? " (Host)" : ""}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                '@${m.handle} • ${m.publicTrackCount} bài Public',
+                style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+              ),
+              trailing: const Text(
+                'Xem Profile →',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: DreamColors.ink),
+              ),
+              onTap: () => _openMemberProfileSheet(m),
+            ),
+          ),
+        ] else ...[
+          ProfileVisibilityTracksCard(
+            controller: controller,
+            keyPrefix: 'room_profile',
+            title: 'Public / Private bài nhạc trong Profile',
+            showRoomPlayAction: true,
+            onUploadTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => UploadTrackScreen(controller: controller),
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _CreateRoomDialog extends StatefulWidget {
+  const _CreateRoomDialog();
+
+  @override
+  State<_CreateRoomDialog> createState() => _CreateRoomDialogState();
+}
+
+class _CreateRoomDialogState extends State<_CreateRoomDialog> {
+  final _nameCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Tạo phòng nghe cùng nhau'),
+      content: TextField(
+        key: const Key('create_room_name_input'),
+        controller: _nameCtrl,
+        autofocus: true,
+        decoration: const InputDecoration(hintText: 'Ví dụ: Chill cuối tuần'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          key: const Key('create_room_confirm_btn'),
+          onPressed: () => Navigator.of(context).pop(_nameCtrl.text.trim()),
+          child: const Text('Tạo phòng'),
+        ),
+      ],
+    );
+  }
+}

@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS playlists (
   genre_label TEXT NOT NULL DEFAULT '',
   display_track_count INT NOT NULL DEFAULT 0,
   is_editorial BOOLEAN NOT NULL DEFAULT FALSE,
-  is_public BOOLEAN NOT NULL DEFAULT TRUE,
+  is_public BOOLEAN NOT NULL DEFAULT FALSE,
   mood_slug TEXT NOT NULL DEFAULT 'for_you',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -198,4 +198,36 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revo
 CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id);
 CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, searched_at DESC);
 CREATE INDEX IF NOT EXISTS idx_listening_history_user ON listening_history(user_id, played_at DESC);
+
+CREATE TABLE IF NOT EXISTS listening_rooms (
+  id TEXT PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  current_track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
+  is_playing BOOLEAN NOT NULL DEFAULT FALSE,
+  position_ms INT NOT NULL DEFAULT 0,
+  queue_track_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS listening_room_members (
+  room_id TEXT NOT NULL REFERENCES listening_rooms(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (room_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS listening_room_messages (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES listening_rooms(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_listening_rooms_active ON listening_rooms(is_active, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_listening_room_messages_room ON listening_room_messages(room_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);

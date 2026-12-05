@@ -545,4 +545,92 @@ class DreamApiClient {
     );
     return DreamPaymentOrder.fromJson(_unwrap(res));
   }
+
+  Future<DreamPublicProfile> getPublicUserProfile(String targetUserId) async {
+    final res = await _client.get(
+      _uri('/api/v1/users/$targetUserId/profile'),
+      headers: _headers,
+    );
+    return DreamPublicProfile.fromJson(_unwrap(res));
+  }
+
+  Future<List<DreamListeningRoom>> listRooms() async {
+    final res = await _client.get(_uri('/api/v1/rooms'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamListeningRoom.fromJson)
+        .toList();
+  }
+
+  Future<DreamListeningRoom> createRoom(String name) async {
+    final res = await _client.post(
+      _uri('/api/v1/rooms'),
+      headers: _headers,
+      body: jsonEncode({'name': name}),
+    );
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningRoom> joinRoom({String? roomId, String? code}) async {
+    final res = await _client.post(
+      _uri('/api/v1/rooms/join'),
+      headers: _headers,
+      body: jsonEncode({
+        'roomId': ?roomId,
+        'code': ?code,
+      }),
+    );
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningRoom> getRoom(String roomId) async {
+    final res = await _client.get(_uri('/api/v1/rooms/$roomId'), headers: _headers);
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<void> leaveRoom(String roomId) async {
+    final res = await _client.post(
+      _uri('/api/v1/rooms/$roomId/leave'),
+      headers: _headers,
+      body: jsonEncode({}),
+    );
+    _unwrap(res);
+  }
+
+  Future<DreamListeningRoom> enqueueRoomTrack(String roomId, String trackId) async {
+    final res = await _client.post(
+      _uri('/api/v1/rooms/$roomId/queue'),
+      headers: _headers,
+      body: jsonEncode({'trackId': trackId}),
+    );
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningRoom> updateRoomPlayback(
+    String roomId, {
+    String? trackId,
+    bool? isPlaying,
+    int? positionMs,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/rooms/$roomId/playback'),
+      headers: _headers,
+      body: jsonEncode({
+        'trackId': ?trackId,
+        'isPlaying': ?isPlaying,
+        'positionMs': ?positionMs,
+      }),
+    );
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningRoom> sendRoomMessage(String roomId, String message) async {
+    final res = await _client.post(
+      _uri('/api/v1/rooms/$roomId/messages'),
+      headers: _headers,
+      body: jsonEncode({'message': message}),
+    );
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
 }

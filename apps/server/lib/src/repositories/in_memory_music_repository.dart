@@ -23,6 +23,7 @@ class InMemoryMusicRepository implements MusicRepository {
   final Map<String, List<ListeningHistoryEntry>> _listeningHistory = {};
   final Map<String, PlayerStateSnapshot> _playerStates = {};
   final Map<String, PaymentOrder> _paymentOrders = {};
+  final Map<String, _ListeningRoomState> _rooms = {};
   int _idSeq = 100;
 
   void _seed() {
@@ -462,11 +463,13 @@ class InMemoryMusicRepository implements MusicRepository {
         .toList();
 
     final matches = await getTasteMatches(userId: userId, moodSlug: moodSlug);
-    final featuredTracks = _tracks.values
-        .where((t) => _canViewTrack(userId, t))
-        .where((t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug))
-        .map((t) => _hydrateTrack(userId, t))
-        .toList();
+    final featuredTracks = userId.isEmpty
+        ? const <TrackItem>[]
+        : _tracks.values
+            .where((t) => t.ownerUserId == userId)
+            .where((t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug))
+            .map((t) => _hydrateTrack(userId, t))
+            .toList();
 
     return DiscoverPayload(
       moods: moods,
@@ -956,7 +959,7 @@ class InMemoryMusicRepository implements MusicRepository {
     required String userId,
     required String title,
     String description = '',
-    bool isPublic = true,
+    bool isPublic = false,
   }) async {
     final id = 'pl_${++_idSeq}';
     final state = _PlaylistState(
@@ -1077,6 +1080,334 @@ class InMemoryMusicRepository implements MusicRepository {
     _playlists.remove(playlistId);
     return MutationStatus.ok;
   }
+
+  @override
+  Future<PublicUserProfileView?> getPublicUserProfile(
+    String viewerUserId,
+    String targetUserId,
+  ) async {
+    final target = _users[targetUserId];
+    if (target == null) return null;
+    final isSelf = viewerUserId == targetUserId;
+    final visibleTracks = _tracks.values
+        .where((t) => t.ownerUserId == targetUserId && (isSelf || t.visibility == 'public'))
+        .map((t) => _hydrateTrack(viewerUserId, t))
+        .toList();
+    return PublicUserProfileView(
+      userId: target.id,
+      displayName: target.displayName,
+      handle: target.handle,
+      avatarUrl: target.avatarUrl,
+      planTier: target.planTier,
+      isSelf: isSelf,
+      tracks: visibleTracks,
+    );
+  }
+
+  ListeningRoom _hydrateRoom(String viewerUserId, _ListeningRoomState state) {
+    final host = _users[state.hostUserId];
+    TrackItem? current;
+    if (state.currentTrackId != null) {
+      final candidate = _tracks[state.currentTrackId!];
+      if (candidate != null && candidate.visibility == 'public') {
+        current = _hydrateTrack(viewerUserId, candidate);
+      }
+    }
+    final hydratedQueue = state.queueTrackIds
+        .map((id) => _tracks[id])
+        .whereType<TrackItem>()
+        .where((t) => t.visibility == 'public')
+        .map((t) => _hydrateTrack(viewerUserId, t))
+        .toList();
+    final members = state.memberIds
+        .map((uid) => _users[uid])
+        .whereType<_UserState>()
+        .map((u) {
+          final pubCount = _tracks.values
+              .where((t) => t.ownerUserId == u.id && t.visibility == 'public')
+              .length;
+          return ListeningRoomMember(
+            userId: u.id,
+            displayName: u.displayName,
+            handle: u.handle,
+            avatarUrl: u.avatarUrl,
+            isHost: u.id == state.hostUserId,
+            publicTrackCount: pubCount,
+          );
+        })
+        .toList();
+
+    return ListeningRoom(
+      id: state.id,
+      code: state.code,
+      name: state.name,
+      hostUserId: state.hostUserId,
+      hostDisplayName: host?.displayName ?? 'Host',
+      isActive: state.isActive,
+      isJoined: state.memberIds.contains(viewerUserId),
+      isPlaying: current != null && state.isPlaying,
+      positionMs: state.positionMs,
+      updatedAt: state.updatedAt.toUtc().toIso8601String(),
+      currentTrack: current,
+      queue: hydratedQueue,
+      members: members,
+      messages: List.unmodifiable(state.messages),
+    );
+  }
+
+  @override
+  Future<List<ListeningRoom>> listListeningRooms(String userId) async {
+    return _rooms.values
+        .where((r) => r.isActive)
+        .toList()
+        .reversed
+        .map((r) => _hydrateRoom(userId, r))
+        .toList();
+  }
+
+  @override
+  Future<ListeningRoom> createListeningRoom({
+    required String userId,
+    required String name,
+  }) async {
+    final seq = ++_idSeq;
+    final id = 'room_$seq';
+    final code = 'DRM${(100 + seq).toString()}';
+    final state = _ListeningRoomState(
+      id: id,
+      code: code,
+      name: name.trim().isEmpty ? 'Phòng nghe Dream #$seq' : name.trim(),
+      hostUserId: userId,
+      memberIds: {userId},
+    );
+    _rooms[id] = state;
+    return _hydrateRoom(userId, state);
+  }
+
+  @override
+  Future<RoomMutationResult> joinListeningRoom({
+    required String userId,
+    String? roomId,
+    String? code,
+  }) async {
+    _ListeningRoomState? target;
+    if (roomId != null && roomId.trim().isNotEmpty) {
+      target = _rooms[roomId.trim()];
+    } else if (code != null && code.trim().isNotEmpty) {
+      final norm = code.trim().toUpperCase();
+      for (final r in _rooms.values) {
+        if (r.isActive && r.code.toUpperCase() == norm) {
+          target = r;
+          break;
+        }
+      }
+    }
+    if (target == null || !target.isActive) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    target.memberIds.add(userId);
+    target.updatedAt = DateTime.now().toUtc();
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, target),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> getListeningRoom({
+    required String userId,
+    required String roomId,
+  }) async {
+    final room = _rooms[roomId];
+    if (room == null || !room.isActive) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    if (!room.memberIds.contains(userId)) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'NOT_A_MEMBER',
+        errorMessage: 'Bạn chưa tham gia phòng nghe này.',
+      );
+    }
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> leaveListeningRoom({
+    required String userId,
+    required String roomId,
+  }) async {
+    final room = _rooms[roomId];
+    if (room == null) {
+      return const RoomMutationResult(status: MutationStatus.notFound);
+    }
+    room.memberIds.remove(userId);
+    if (room.memberIds.isEmpty) {
+      room.isActive = false;
+      room.isPlaying = false;
+    } else if (room.hostUserId == userId) {
+      room.hostUserId = room.memberIds.first;
+    }
+    room.updatedAt = DateTime.now().toUtc();
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> enqueueTrackInRoom({
+    required String userId,
+    required String roomId,
+    required String trackId,
+  }) async {
+    final room = _rooms[roomId];
+    if (room == null || !room.isActive) {
+      return const RoomMutationResult(status: MutationStatus.notFound);
+    }
+    if (!room.memberIds.contains(userId)) {
+      return const RoomMutationResult(status: MutationStatus.forbidden);
+    }
+    final track = _tracks[trackId];
+    if (track == null) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'TRACK_NOT_FOUND',
+        errorMessage: 'Không tìm thấy bài hát.',
+      );
+    }
+    if (track.visibility != 'public') {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'TRACK_PRIVATE',
+        errorMessage: 'Chỉ có thể chia sẻ bài hát đang ở chế độ Công khai (Public).',
+      );
+    }
+    if (!room.queueTrackIds.contains(trackId)) {
+      room.queueTrackIds.add(trackId);
+    }
+    if (room.currentTrackId == null || _tracks[room.currentTrackId!]?.visibility != 'public') {
+      room.currentTrackId = trackId;
+      room.positionMs = 0;
+      room.isPlaying = true;
+    }
+    room.updatedAt = DateTime.now().toUtc();
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> updateRoomPlayback({
+    required String userId,
+    required String roomId,
+    String? trackId,
+    bool? isPlaying,
+    int? positionMs,
+  }) async {
+    final room = _rooms[roomId];
+    if (room == null || !room.isActive) {
+      return const RoomMutationResult(status: MutationStatus.notFound);
+    }
+    if (!room.memberIds.contains(userId)) {
+      return const RoomMutationResult(status: MutationStatus.forbidden);
+    }
+    if (trackId != null) {
+      final track = _tracks[trackId];
+      if (track == null) {
+        return const RoomMutationResult(status: MutationStatus.notFound);
+      }
+      if (track.visibility != 'public') {
+        return const RoomMutationResult(
+          status: MutationStatus.forbidden,
+          errorCode: 'TRACK_PRIVATE',
+          errorMessage: 'Bài hát phải ở chế độ Công khai (Public) để phát trong nhóm.',
+        );
+      }
+      room.currentTrackId = trackId;
+      if (!room.queueTrackIds.contains(trackId)) {
+        room.queueTrackIds.add(trackId);
+      }
+    }
+    if (isPlaying != null) room.isPlaying = isPlaying;
+    if (positionMs != null) room.positionMs = positionMs < 0 ? 0 : positionMs;
+    room.updatedAt = DateTime.now().toUtc();
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> sendRoomMessage({
+    required String userId,
+    required String roomId,
+    required String message,
+  }) async {
+    final room = _rooms[roomId];
+    final user = _users[userId];
+    if (room == null || !room.isActive || user == null) {
+      return const RoomMutationResult(status: MutationStatus.notFound);
+    }
+    if (!room.memberIds.contains(userId)) {
+      return const RoomMutationResult(status: MutationStatus.forbidden);
+    }
+    final clean = message.trim();
+    if (clean.isNotEmpty) {
+      room.messages.add(
+        ListeningRoomMessage(
+          id: 'rmsg_${++_idSeq}',
+          userId: userId,
+          displayName: user.displayName,
+          message: clean,
+          createdAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
+      if (room.messages.length > 50) {
+        room.messages.removeAt(0);
+      }
+      room.updatedAt = DateTime.now().toUtc();
+    }
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+}
+
+class _ListeningRoomState {
+  _ListeningRoomState({
+    required this.id,
+    required this.code,
+    required this.name,
+    required this.hostUserId,
+    required this.memberIds,
+  }) : updatedAt = DateTime.now().toUtc();
+
+  final String id;
+  final String code;
+  final String name;
+  String hostUserId;
+  bool isActive = true;
+  String? currentTrackId;
+  bool isPlaying = false;
+  int positionMs = 0;
+  DateTime updatedAt;
+  final Set<String> memberIds;
+  final List<String> queueTrackIds = [];
+  final List<ListeningRoomMessage> messages = [];
 }
 
 class _UserState {
@@ -1156,7 +1487,7 @@ class _PlaylistState {
     required this.isEditorial,
     required this.moodSlug,
     required this.trackIds,
-    this.isPublic = true,
+    this.isPublic = false,
   });
 
   final String id;

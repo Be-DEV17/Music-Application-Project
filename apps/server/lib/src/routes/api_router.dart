@@ -51,6 +51,7 @@ class ApiRouter {
     r.patch('/api/v1/users/me/password', _changePassword);
     r.get('/api/v1/users/me/settings', _getSettings);
     r.patch('/api/v1/users/me/settings', _updateSettings);
+    r.get('/api/v1/users/<targetUserId>/profile', _getPublicUserProfile);
 
     // --- Subscriptions (Dream.plus & QR Payment) ---
     r.get('/api/v1/subscriptions/plans', _getSubscriptionPlans);
@@ -116,6 +117,16 @@ class ApiRouter {
     r.post('/api/v1/playlists/<playlistId>/download', _downloadPlaylist);
     r.delete('/api/v1/playlists/<playlistId>/tracks/<trackId>', _removePlaylistTrack);
     r.delete('/api/v1/playlists/<playlistId>', _deletePlaylist);
+
+    // --- Listen Together Groups (Listening Rooms) ---
+    r.get('/api/v1/rooms', _listRooms);
+    r.post('/api/v1/rooms', _createRoom);
+    r.post('/api/v1/rooms/join', _joinRoom);
+    r.get('/api/v1/rooms/<roomId>', _getRoom);
+    r.post('/api/v1/rooms/<roomId>/leave', _leaveRoom);
+    r.post('/api/v1/rooms/<roomId>/queue', _enqueueRoomTrack);
+    r.post('/api/v1/rooms/<roomId>/playback', _updateRoomPlayback);
+    r.post('/api/v1/rooms/<roomId>/messages', _sendRoomMessage);
 
     return r;
   }
@@ -1072,7 +1083,7 @@ class ApiRouter {
         userId: userId,
         title: title,
         description: body['description'] as String? ?? '',
-        isPublic: body['isPublic'] as bool? ?? true,
+        isPublic: body['isPublic'] as bool? ?? false,
       );
       return _ok(created.toJson(includeTracks: true), statusCode: 201);
     });
@@ -1158,6 +1169,142 @@ class ApiRouter {
         _error(403, 'FORBIDDEN', 'Bạn không có quyền chỉnh sửa playlist này.'),
       MutationStatus.notFound || MutationStatus.conflict =>
         _error(404, 'NOT_FOUND', 'Không tìm thấy playlist hoặc bài hát.'),
+    };
+  }
+
+  Future<Response> _getPublicUserProfile(Request req, String targetUserId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final view = await _repo.getPublicUserProfile(userId, targetUserId);
+    if (view == null) {
+      return _error(404, 'USER_NOT_FOUND', 'Không tìm thấy người dùng.');
+    }
+    return _ok(view.toJson(viewerUserId: userId));
+  }
+
+  Future<Response> _listRooms(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final rooms = await _repo.listListeningRooms(userId);
+    return _ok({
+      'items': rooms.map((r) => r.toJson(viewerUserId: userId)).toList(),
+    });
+  }
+
+  Future<Response> _createRoom(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final name = (body['name'] as String? ?? '').trim();
+      final room = await _repo.createListeningRoom(
+        userId: userId,
+        name: name.isEmpty ? 'Phòng nghe Dream' : name,
+      );
+      return _ok(room.toJson(viewerUserId: userId), statusCode: 201);
+    });
+  }
+
+  Future<Response> _joinRoom(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final roomId = body['roomId'] as String?;
+      final code = body['code'] as String?;
+      if ((roomId == null || roomId.trim().isEmpty) &&
+          (code == null || code.trim().isEmpty)) {
+        return _error(400, 'INVALID_JOIN', 'Cần nhập mã phòng hoặc roomId.');
+      }
+      final result = await _repo.joinListeningRoom(
+        userId: userId,
+        roomId: roomId,
+        code: code,
+      );
+      return _mapRoomMutation(result, viewerUserId: userId);
+    });
+  }
+
+  Future<Response> _getRoom(Request req, String roomId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final result = await _repo.getListeningRoom(userId: userId, roomId: roomId);
+    return _mapRoomMutation(result, viewerUserId: userId);
+  }
+
+  Future<Response> _leaveRoom(Request req, String roomId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final result = await _repo.leaveListeningRoom(userId: userId, roomId: roomId);
+    if (result.status == MutationStatus.ok) {
+      return _ok({'left': true, 'roomId': roomId});
+    }
+    return _mapRoomMutation(result, viewerUserId: userId);
+  }
+
+  Future<Response> _enqueueRoomTrack(Request req, String roomId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final trackId = (body['trackId'] as String? ?? '').trim();
+      if (trackId.isEmpty) {
+        return _error(400, 'MISSING_TRACK_ID', 'Cần truyền trackId.');
+      }
+      final result = await _repo.enqueueTrackInRoom(
+        userId: userId,
+        roomId: roomId,
+        trackId: trackId,
+      );
+      return _mapRoomMutation(result, viewerUserId: userId);
+    });
+  }
+
+  Future<Response> _updateRoomPlayback(Request req, String roomId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final result = await _repo.updateRoomPlayback(
+        userId: userId,
+        roomId: roomId,
+        trackId: body['trackId'] as String?,
+        isPlaying: body['isPlaying'] as bool?,
+        positionMs: (body['positionMs'] as num?)?.toInt(),
+      );
+      return _mapRoomMutation(result, viewerUserId: userId);
+    });
+  }
+
+  Future<Response> _sendRoomMessage(Request req, String roomId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final msg = (body['message'] as String? ?? '').trim();
+      if (msg.isEmpty) {
+        return _error(400, 'EMPTY_MESSAGE', 'Nội dung tin nhắn không được trống.');
+      }
+      final result = await _repo.sendRoomMessage(
+        userId: userId,
+        roomId: roomId,
+        message: msg,
+      );
+      return _mapRoomMutation(result, viewerUserId: userId);
+    });
+  }
+
+  Response _mapRoomMutation(
+    RoomMutationResult result, {
+    required String viewerUserId,
+  }) {
+    return switch (result.status) {
+      MutationStatus.ok => _ok(result.room!.toJson(viewerUserId: viewerUserId)),
+      MutationStatus.forbidden => _error(
+          403,
+          result.errorCode ?? 'FORBIDDEN',
+          result.errorMessage ?? 'Bạn không có quyền thao tác trong phòng này.',
+        ),
+      MutationStatus.notFound || MutationStatus.conflict => _error(
+          404,
+          result.errorCode ?? 'ROOM_NOT_FOUND',
+          result.errorMessage ?? 'Không tìm thấy phòng nghe hoặc bài hát.',
+        ),
     };
   }
 

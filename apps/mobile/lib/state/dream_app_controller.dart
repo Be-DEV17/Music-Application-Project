@@ -34,6 +34,9 @@ class DreamAppController extends ChangeNotifier {
   List<DreamSearchHistory> recentSearches = const [];
   DreamLibraryData? libraryData;
   List<DreamTrack> myUploadedTracks = const [];
+  List<DreamListeningRoom> availableRooms = const [];
+  DreamListeningRoom? activeRoom;
+  bool isRoomBusy = false;
   List<DreamSubscriptionPlan> subscriptionPlans = const [];
   DreamPaymentOrder? activeQrOrder;
   bool isBillingBusy = false;
@@ -56,6 +59,7 @@ class DreamAppController extends ChangeNotifier {
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration?>? _durSub;
   StreamSubscription<bool>? _playingSub;
+  Timer? _roomPollTimer;
   bool _isDisposed = false;
 
   bool get isAuthenticated => user != null;
@@ -150,24 +154,37 @@ class DreamAppController extends ChangeNotifier {
     }
   }
 
-  Future<void> logout() async {
+  Future<void> _resetLocalUserSession() async {
+    _roomPollTimer?.cancel();
+    _roomPollTimer = null;
     await audioPlayer.stop();
-    if (isConnected) {
-      await api.logout();
-    }
     user = null;
     currentTrack = null;
+    currentStreamUrl = null;
+    currentLyrics = const [];
+    realDurationMs = null;
+    recognizedTrack = null;
     queue = const [];
     isPlaying = false;
     positionMs = 0;
     discoverData = null;
     libraryData = null;
     myUploadedTracks = const [];
+    availableRooms = const [];
+    activeRoom = null;
     recentSearches = const [];
     searchTracks = const [];
     searchPlaylists = const [];
+    activeQrOrder = null;
     currentTabIndex = 0;
     notifyListeners();
+  }
+
+  Future<void> logout() async {
+    if (isConnected) {
+      await api.logout();
+    }
+    await _resetLocalUserSession();
   }
 
   Future<void> _loadAuthenticatedWorkspace() async {
@@ -183,6 +200,11 @@ class DreamAppController extends ChangeNotifier {
     recentSearches = results[2] as List<DreamSearchHistory>;
     libraryData = results[3] as DreamLibraryData;
     myUploadedTracks = results[4] as List<DreamTrack>;
+    try {
+      availableRooms = await api.listRooms();
+    } catch (_) {
+      availableRooms = const [];
+    }
 
     final tracks = discoverData?.featuredTracks ?? const [];
     if (tracks.isNotEmpty) {
@@ -323,6 +345,9 @@ class DreamAppController extends ChangeNotifier {
     final nextVis = track.visibility == 'public' ? 'private' : 'public';
     await api.updateTrackMetadata(track.id, visibility: nextVis);
     await refreshAll();
+    if (activeRoom != null) {
+      await syncActiveRoom();
+    }
   }
 
   Future<void> deleteUploadedTrack(String trackId) async {
@@ -624,23 +649,10 @@ class DreamAppController extends ChangeNotifier {
   }
 
   Future<void> revokeAllSessionsAndLogout() async {
-    await audioPlayer.stop();
     if (isConnected) {
       await api.revokeAllSessions();
     }
-    user = null;
-    currentTrack = null;
-    queue = const [];
-    isPlaying = false;
-    positionMs = 0;
-    discoverData = null;
-    libraryData = null;
-    myUploadedTracks = const [];
-    recentSearches = const [];
-    searchTracks = const [];
-    searchPlaylists = const [];
-    currentTabIndex = 0;
-    notifyListeners();
+    await _resetLocalUserSession();
   }
 
   Future<void> upgradeToDreamPlus() async {
@@ -741,10 +753,161 @@ class DreamAppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // --- Listen Together Groups (Listening Rooms) ---
+  void _startRoomPolling() {
+    _roomPollTimer?.cancel();
+    _roomPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      syncActiveRoom();
+    });
+  }
+
+  void _stopRoomPolling() {
+    _roomPollTimer?.cancel();
+    _roomPollTimer = null;
+  }
+
+  Future<void> _applySyncedRoomState(DreamListeningRoom room) async {
+    activeRoom = room;
+    final roomTrack = room.currentTrack;
+    if (roomTrack != null) {
+      if (currentTrack?.id != roomTrack.id) {
+        await playTrack(
+          roomTrack,
+          newQueue: room.queue.isNotEmpty ? room.queue : [roomTrack],
+        );
+        if (!room.isPlaying) {
+          isPlaying = false;
+          await audioPlayer.pause();
+        }
+      } else if (room.isPlaying != isPlaying) {
+        if (room.isPlaying) {
+          isPlaying = true;
+          await audioPlayer.play();
+        } else {
+          isPlaying = false;
+          await audioPlayer.pause();
+        }
+      }
+    }
+    if (!_isDisposed) notifyListeners();
+  }
+
+  Future<void> refreshRooms() async {
+    if (!isConnected || user == null) return;
+    availableRooms = await api.listRooms();
+    notifyListeners();
+  }
+
+  Future<DreamListeningRoom> createAndJoinRoom(String name) async {
+    isRoomBusy = true;
+    notifyListeners();
+    try {
+      final room = await api.createRoom(name);
+      await _applySyncedRoomState(room);
+      availableRooms = await api.listRooms();
+      _startRoomPolling();
+      return room;
+    } finally {
+      isRoomBusy = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<DreamListeningRoom> joinRoom({String? roomId, String? code}) async {
+    isRoomBusy = true;
+    notifyListeners();
+    try {
+      final room = await api.joinRoom(roomId: roomId, code: code);
+      await _applySyncedRoomState(room);
+      availableRooms = await api.listRooms();
+      _startRoomPolling();
+      return room;
+    } finally {
+      isRoomBusy = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> syncActiveRoom() async {
+    final room = activeRoom;
+    if (room == null || !isConnected || _isDisposed) return;
+    try {
+      final latest = await api.getRoom(room.id);
+      await _applySyncedRoomState(latest);
+    } catch (_) {}
+  }
+
+  Future<void> leaveActiveRoom() async {
+    final room = activeRoom;
+    _stopRoomPolling();
+    activeRoom = null;
+    notifyListeners();
+    if (room != null && isConnected) {
+      try {
+        await api.leaveRoom(room.id);
+        availableRooms = await api.listRooms();
+      } catch (_) {}
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<DreamPublicProfile> fetchMemberProfile(String targetUserId) async {
+    return api.getPublicUserProfile(targetUserId);
+  }
+
+  Future<void> enqueueTrackInActiveRoom(DreamTrack track) async {
+    final room = activeRoom;
+    if (room == null) return;
+    final updated = await api.enqueueRoomTrack(room.id, track.id);
+    await _applySyncedRoomState(updated);
+  }
+
+  Future<void> playTrackInActiveRoom(DreamTrack track) async {
+    final room = activeRoom;
+    if (room == null) return;
+    final updated = await api.updateRoomPlayback(
+      room.id,
+      trackId: track.id,
+      isPlaying: true,
+      positionMs: 0,
+    );
+    await _applySyncedRoomState(updated);
+  }
+
+  Future<void> toggleActiveRoomPlayPause() async {
+    final room = activeRoom;
+    if (room == null || room.currentTrack == null) return;
+    final updated = await api.updateRoomPlayback(
+      room.id,
+      isPlaying: !room.isPlaying,
+      positionMs: positionMs,
+    );
+    await _applySyncedRoomState(updated);
+  }
+
+  Future<void> nextTrackInActiveRoom() async {
+    final room = activeRoom;
+    if (room == null || room.queue.isEmpty) return;
+    final idx = room.currentTrack == null
+        ? -1
+        : room.queue.indexWhere((t) => t.id == room.currentTrack!.id);
+    final next = room.queue[(idx + 1) % room.queue.length];
+    await playTrackInActiveRoom(next);
+  }
+
+  Future<void> sendActiveRoomMessage(String message) async {
+    final room = activeRoom;
+    if (room == null || message.trim().isEmpty) return;
+    final updated = await api.sendRoomMessage(room.id, message.trim());
+    activeRoom = updated;
+    if (!_isDisposed) notifyListeners();
+  }
+
   @override
   void dispose() {
     if (_isDisposed) return;
     _isDisposed = true;
+    _stopRoomPolling();
     _posSub?.cancel();
     _durSub?.cancel();
     _playingSub?.cancel();
