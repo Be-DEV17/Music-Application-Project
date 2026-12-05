@@ -25,9 +25,12 @@ class DreamMusicApp extends StatefulWidget {
 }
 
 class _DreamMusicAppState extends State<DreamMusicApp> {
+  late final _DreamRefreshNavigatorObserver _navObserver;
+
   @override
   void initState() {
     super.initState();
+    _navObserver = _DreamRefreshNavigatorObserver(widget.controller);
     widget.controller.initialize();
   }
 
@@ -43,6 +46,7 @@ class _DreamMusicAppState extends State<DreamMusicApp> {
       title: 'Dream Music',
       debugShowCheckedModeBanner: false,
       theme: buildDreamTheme(),
+      navigatorObservers: [_navObserver],
       home: AnimatedBuilder(
         animation: widget.controller,
         builder: (context, _) {
@@ -64,11 +68,26 @@ class DreamHomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screens = [
-      DiscoverScreen(controller: controller),
-      SearchScreen(controller: controller),
-      ListenTogetherScreen(controller: controller),
-      LibraryScreen(controller: controller),
-      ProfileScreen(controller: controller),
+      KeyedSubtree(
+        key: ValueKey('tab_0_${controller.tabRefreshEpochs[0]}'),
+        child: DiscoverScreen(controller: controller),
+      ),
+      KeyedSubtree(
+        key: ValueKey('tab_1_${controller.tabRefreshEpochs[1]}'),
+        child: SearchScreen(controller: controller),
+      ),
+      KeyedSubtree(
+        key: ValueKey('tab_2_${controller.tabRefreshEpochs[2]}'),
+        child: ListenTogetherScreen(controller: controller),
+      ),
+      KeyedSubtree(
+        key: ValueKey('tab_3_${controller.tabRefreshEpochs[3]}'),
+        child: LibraryScreen(controller: controller),
+      ),
+      KeyedSubtree(
+        key: ValueKey('tab_4_${controller.tabRefreshEpochs[4]}'),
+        child: ProfileScreen(controller: controller),
+      ),
     ];
 
     return Scaffold(
@@ -139,5 +158,19 @@ class DreamHomeShell extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _DreamRefreshNavigatorObserver extends NavigatorObserver {
+  _DreamRefreshNavigatorObserver(this.controller);
+
+  final DreamAppController controller;
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPop(route, previousRoute);
+    if (route is PageRoute && previousRoute is PageRoute) {
+      Future.microtask(controller.refreshAll);
+    }
   }
 }

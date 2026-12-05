@@ -22,6 +22,8 @@ class DreamAppController extends ChangeNotifier {
   bool isLoading = false;
   bool isConnected = false;
   bool isUploading = false;
+  bool _isRefreshing = false;
+  final List<int> tabRefreshEpochs = [0, 0, 0, 0, 0];
   String? errorMessage;
 
   String selectedMood = 'for_you';
@@ -214,21 +216,56 @@ class DreamAppController extends ChangeNotifier {
 
     final tracks = discoverData?.featuredTracks ?? const [];
     if (tracks.isNotEmpty) {
-      queue = tracks;
-      currentTrack ??= tracks.first;
+      if (queue.isEmpty) {
+        queue = tracks;
+      }
+      if (currentTrack == null) {
+        currentTrack = tracks.first;
+      } else {
+        final updatedCurrent = tracks.where((t) => t.id == currentTrack!.id);
+        if (updatedCurrent.isNotEmpty) {
+          currentTrack = updatedCurrent.first;
+        }
+      }
     }
   }
 
   Future<void> refreshAll() async {
-    if (!isConnected || user == null) return;
-    await _loadAuthenticatedWorkspace();
-    user = await api.getProfile();
-    notifyListeners();
+    if (!isConnected || user == null || _isDisposed || _isRefreshing) return;
+    _isRefreshing = true;
+    try {
+      await _loadAuthenticatedWorkspace();
+      if (_isDisposed || user == null) return;
+      user = await api.getProfile();
+      if (searchQuery.trim().isNotEmpty) {
+        final searchRes = await api.search(searchQuery);
+        searchTracks = searchRes.tracks;
+        searchPlaylists = searchRes.playlists;
+      }
+      if (activeRoom != null) {
+        final latest = await api.getRoom(activeRoom!.id);
+        await _applySyncedRoomState(latest, forceSync: false);
+      }
+      if (!_isDisposed) notifyListeners();
+    } catch (_) {
+      // Ignore transient network errors during background page-switch refresh
+    } finally {
+      _isRefreshing = false;
+    }
   }
 
   void setTab(int index) {
+    final prevIndex = currentTabIndex;
     currentTabIndex = index;
+    if (index != prevIndex) {
+      for (var i = 0; i < tabRefreshEpochs.length; i++) {
+        tabRefreshEpochs[i]++;
+      }
+    }
     notifyListeners();
+    if (isConnected && user != null && !_isDisposed) {
+      Future.microtask(refreshAll);
+    }
   }
 
   Future<void> selectMood(String moodId) async {

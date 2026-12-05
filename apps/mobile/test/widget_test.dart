@@ -477,8 +477,12 @@ void main() {
     expect(controller.isPlaying, isTrue);
 
     // 4. Library tab -> create playlist, add uploaded track, open Liked
+    final epochsBeforeTabSwitch = List<int>.from(controller.tabRefreshEpochs);
     await tester.tap(find.text('Thư viện').last);
     await tester.pumpAndSettle();
+    for (var i = 0; i < controller.tabRefreshEpochs.length; i++) {
+      expect(controller.tabRefreshEpochs[i], greaterThan(epochsBeforeTabSwitch[i]));
+    }
     expect(find.byKey(Key('uploaded_track_${uploaded.id}')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('create_playlist_btn')));
