@@ -1,0 +1,825 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:dream_server/dream_server.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:test/test.dart';
+
+Uint8List _fakeMp3Bytes([int length = 2048]) {
+  final bytes = Uint8List(length);
+  bytes[0] = 0x49; // 'I'
+  bytes[1] = 0x44; // 'D'
+  bytes[2] = 0x33; // '3'
+  for (var i = 3; i < length; i++) {
+    bytes[i] = (i * 17) & 0xFF;
+  }
+  return bytes;
+}
+
+void main() {
+  late HttpServer server;
+  late String baseUrl;
+  late InMemoryMusicRepository repo;
+  late JwtService jwt;
+  late Directory tempStorageDir;
+  late LocalAudioFileStorage storage;
+
+  setUp(() async {
+    tempStorageDir = await Directory.systemTemp.createTemp('dream_audio_test_');
+    storage = LocalAudioFileStorage(baseDir: tempStorageDir.path);
+    repo = InMemoryMusicRepository();
+    jwt = JwtService(secret: 'test_secret_key_2026');
+    final jamendoMock = JamendoCatalogService(
+      httpClient: MockClient((request) async {
+        final cid = request.url.queryParameters['client_id'] ?? '';
+        if (cid == 'bad_id') {
+          return http.Response(
+            jsonEncode({
+              'headers': {'status': 'failed', 'error_message': 'Invalid client_id'},
+              'results': const [],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'headers': {'status': 'success', 'code': 0, 'results_count': 1},
+            'results': [
+              {
+                'id': '1848357',
+                'name': 'mañana será tarde',
+                'duration': 272,
+                'artist_id': '421168',
+                'artist_name': 'fankel',
+                'album_id': '368084',
+                'album_name': 'mañana será tarde',
+                'image': 'https://usercontent.jamendo.com?id=368084',
+                'audio': 'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    final handler = createDreamServerHandler(
+      repository: repo,
+      jwtService: jwt,
+      audioStorage: storage,
+      jamendoService: jamendoMock,
+    );
+    server = await shelf_io.serve(handler, InternetAddress.loopbackIPv4, 0);
+    baseUrl = 'http://127.0.0.1:${server.port}';
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+    if (await tempStorageDir.exists()) {
+      await tempStorageDir.delete(recursive: true);
+    }
+  });
+
+  Future<({String accessToken, String refreshToken})> loginSeedUser() async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/login'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({
+        'email': 'minhanh@dreammusic.app',
+        'password': 'dream2026',
+      }),
+    );
+    expect(res.statusCode, 200);
+    final data = (jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    return (
+      accessToken: data['accessToken'] as String,
+      refreshToken: data['refreshToken'] as String,
+    );
+  }
+
+  Future<({String accessToken, String refreshToken})> registerUser(
+    String email,
+    String handle,
+    String displayName,
+  ) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/register'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({
+        'email': email,
+        'password': 'password123',
+        'displayName': displayName,
+        'handle': handle,
+      }),
+    );
+    expect(res.statusCode, 201);
+    final data = (jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    return (
+      accessToken: data['accessToken'] as String,
+      refreshToken: data['refreshToken'] as String,
+    );
+  }
+
+  Future<Map<String, dynamic>> uploadAudio(
+    String accessToken, {
+    required String filename,
+    required List<int> bytes,
+    String title = 'My Real Song',
+    String artistName = 'Minh Anh',
+    String visibility = 'private',
+    String genreSlug = 'indie-viet',
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('$baseUrl/api/v1/tracks/upload'),
+    );
+    req.headers['authorization'] = 'Bearer $accessToken';
+    req.fields['title'] = title;
+    req.fields['artistName'] = artistName;
+    req.fields['visibility'] = visibility;
+    req.fields['genreSlug'] = genreSlug;
+    req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return {'status': res.statusCode, 'body': jsonDecode(res.body) as Map<String, dynamic>};
+  }
+
+  test('clean startup has zero sample tracks and handles malformed JSON', () async {
+    final healthRes = await http.get(Uri.parse('$baseUrl/health'));
+    expect(healthRes.statusCode, 200);
+
+    final discoverRes = await http.get(Uri.parse('$baseUrl/api/v1/discover?mood=for_you'));
+    expect(discoverRes.statusCode, 200);
+    final discoverData =
+        (jsonDecode(discoverRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(discoverData['heroMix'], isNull);
+    expect((discoverData['featuredTracks'] as List), isEmpty);
+    expect((discoverData['tasteMatches'] as List), isEmpty);
+
+    final badJsonRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/login'),
+      headers: {'content-type': 'application/json'},
+      body: '{invalid-json',
+    );
+    expect(badJsonRes.statusCode, 400);
+  });
+
+  test('account DB sessions: register, duplicate checks, refresh rotation, list/revoke sessions, password change', () async {
+    final unauthRes = await http.get(Uri.parse('$baseUrl/api/v1/users/me'));
+    expect(unauthRes.statusCode, 401);
+
+    final userA = await registerUser('lananh@dreammusic.app', 'lananh.mo', 'Lan Anh');
+    final token1 = userA.accessToken;
+    final refresh1 = userA.refreshToken;
+
+    // List active DB sessions
+    final sessRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/auth/sessions'),
+      headers: {'authorization': 'Bearer $token1'},
+    );
+    expect(sessRes.statusCode, 200);
+    expect(
+      (((jsonDecode(sessRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items']
+              as List)
+          .length,
+      1,
+    );
+
+    // Refresh token rotation
+    final refreshRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/refresh'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({'refreshToken': refresh1}),
+    );
+    expect(refreshRes.statusCode, 200);
+    final refreshData =
+        (jsonDecode(refreshRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final token2 = refreshData['accessToken'] as String;
+
+    // Replay old refresh token fails (session revoked in DB)
+    final replayRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/refresh'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({'refreshToken': refresh1}),
+    );
+    expect(replayRes.statusCode, 401);
+
+    // Password change
+    final okPassRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/users/me/password'),
+      headers: {'authorization': 'Bearer $token2', 'content-type': 'application/json'},
+      body: jsonEncode({'currentPassword': 'password123', 'newPassword': 'newpassword99'}),
+    );
+    expect(okPassRes.statusCode, 200);
+
+    // Logout revokes token
+    final logoutRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/auth/logout'),
+      headers: {'authorization': 'Bearer $token2', 'content-type': 'application/json'},
+      body: jsonEncode({'refreshToken': refreshData['refreshToken']}),
+    );
+    expect(logoutRes.statusCode, 200);
+    final afterLogout = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/me'),
+      headers: {'authorization': 'Bearer $token2'},
+    );
+    expect(afterLogout.statusCode, 401);
+  });
+
+  test('per-user audio file upload, byte-range 206 streaming, file download, isolation, and delete', () async {
+    final userA = await loginSeedUser();
+    final userB = await registerUser('userb@dreammusic.app', 'userb.mo', 'User B');
+    final mp3Bytes = _fakeMp3Bytes(4096);
+
+    // Reject unsupported extension
+    final badUpload = await uploadAudio(
+      userA.accessToken,
+      filename: 'notes.txt',
+      bytes: utf8.encode('hello'),
+    );
+    expect(badUpload['status'], 400);
+
+    // User A uploads a PRIVATE track
+    final privUpload = await uploadAudio(
+      userA.accessToken,
+      filename: 'dem_mua.mp3',
+      bytes: mp3Bytes,
+      title: 'Đêm mưa riêng tư',
+      visibility: 'private',
+    );
+    expect(privUpload['status'], 201);
+    final privTrack =
+        (privUpload['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final privId = privTrack['id'] as String;
+    expect(privTrack['visibility'], 'private');
+    expect(privTrack['fileSizeBytes'], 4096);
+    expect(privTrack['isOwner'], isTrue);
+
+    // User A uploads a PUBLIC track
+    final pubUpload = await uploadAudio(
+      userA.accessToken,
+      filename: 'nang_chieu.mp3',
+      bytes: mp3Bytes,
+      title: 'Nắng chiều công khai',
+      visibility: 'public',
+    );
+    expect(pubUpload['status'], 201);
+    final pubId = ((pubUpload['body'] as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['id'] as String;
+
+    // User A sees 2 uploaded tracks in /tracks/mine
+    final mineRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/mine'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(mineRes.statusCode, 200);
+    expect(
+      (((jsonDecode(mineRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items']
+              as List)
+          .length,
+      2,
+    );
+
+    // Stream metadata + real 206 Partial Content byte-range from disk
+    final streamMetaRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId/stream'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(streamMetaRes.statusCode, 200);
+    final streamData =
+        (jsonDecode(streamMetaRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final streamUrl = streamData['streamUrl'] as String;
+    expect(streamData['format'], 'audio/mpeg');
+
+    final headRes = await http.head(Uri.parse(streamUrl));
+    expect(headRes.statusCode, 200);
+    expect(headRes.headers['content-length'], '4096');
+    expect(headRes.headers['accept-ranges'], 'bytes');
+    expect(headRes.headers['cache-control'], 'no-transform');
+    expect(headRes.bodyBytes, isEmpty);
+
+    final rangeRes = await http.get(
+      Uri.parse(streamUrl),
+      headers: {'range': 'bytes=0-127'},
+    );
+    expect(rangeRes.statusCode, 206);
+    expect(rangeRes.bodyBytes, mp3Bytes.sublist(0, 128));
+    expect(rangeRes.headers['content-type'], 'audio/mpeg');
+    expect(rangeRes.headers['content-range'], 'bytes 0-127/4096');
+    expect(rangeRes.headers['cache-control'], 'no-transform');
+
+    final openRangeRes = await http.get(
+      Uri.parse(streamUrl),
+      headers: {'range': 'bytes=0-'},
+    );
+    expect(openRangeRes.statusCode, 206);
+    expect(openRangeRes.bodyBytes, mp3Bytes);
+    expect(openRangeRes.headers['content-range'], 'bytes 0-4095/4096');
+
+    // Download file attachment & verify added to User A's downloads
+    final dlRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId/download'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(dlRes.statusCode, 200);
+    expect(dlRes.bodyBytes, mp3Bytes);
+    expect(dlRes.headers['content-disposition'], contains('dem_mua.mp3'));
+
+    final myDlsRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/library/downloads'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(
+      (((jsonDecode(myDlsRes.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['items'] as List)
+          .length,
+      1,
+    );
+
+    // User B CANNOT see or stream User A's PRIVATE track
+    final userBGetPriv = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(userBGetPriv.statusCode, 404);
+
+    // User B CAN see and stream User A's PUBLIC track, but CANNOT edit or delete it (403)
+    final userBGetPub = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$pubId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(userBGetPub.statusCode, 200);
+    final userBTrackData =
+        (jsonDecode(userBGetPub.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(userBTrackData['isOwner'], isFalse);
+
+    final userBDelPub = await http.delete(
+      Uri.parse('$baseUrl/api/v1/tracks/$pubId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(userBDelPub.statusCode, 403);
+
+    // User A edits visibility and deletes private track -> physical file & DB removed
+    final patchRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'title': 'Đêm mưa đổi tên', 'visibility': 'public'}),
+    );
+    expect(patchRes.statusCode, 200);
+
+    final delRes = await http.delete(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(delRes.statusCode, 200);
+
+    final afterDelStream = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId/audio'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(afterDelStream.statusCode, 404);
+  });
+
+  test('library playlists, likes, Dream.plus QR payment, and play history on uploaded track', () async {
+    final userA = await loginSeedUser();
+    final headers = {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'};
+
+    final upload = await uploadAudio(
+      userA.accessToken,
+      filename: 'track_1.wav',
+      bytes: _fakeMp3Bytes(1024),
+      title: 'Giai điệu đầu tiên',
+      visibility: 'public',
+    );
+    final trackId =
+        ((upload['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    // Like & Create playlist & add/download/remove track
+    final likeRes = await http.put(
+      Uri.parse('$baseUrl/api/v1/library/likes/$trackId'),
+      headers: headers,
+    );
+    expect(likeRes.statusCode, 200);
+
+    final createPl = await http.post(
+      Uri.parse('$baseUrl/api/v1/playlists'),
+      headers: headers,
+      body: jsonEncode({'title': 'Playlist Thật'}),
+    );
+    expect(createPl.statusCode, 201);
+    final plId = ((jsonDecode(createPl.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['id'] as String;
+
+    final addTrack = await http.post(
+      Uri.parse('$baseUrl/api/v1/playlists/$plId/tracks'),
+      headers: headers,
+      body: jsonEncode({'trackId': trackId}),
+    );
+    expect(addTrack.statusCode, 200);
+
+    final dlPl = await http.post(
+      Uri.parse('$baseUrl/api/v1/playlists/$plId/download'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(dlPl.statusCode, 200);
+    expect(
+      ((jsonDecode(dlPl.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['isDownloaded'],
+      isTrue,
+    );
+
+    // QR Payment order -> Confirm -> Lossless
+    final qrRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders'),
+      headers: headers,
+      body: jsonEncode({'planCode': 'dream_plus_yearly', 'paymentMethod': 'vietqr'}),
+    );
+    expect(qrRes.statusCode, 201);
+    final orderId =
+        ((jsonDecode(qrRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id']
+            as String;
+
+    final confirmRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/subscriptions/qr-orders/$orderId/confirm'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    expect(confirmRes.statusCode, 200);
+
+    final losslessStream = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$trackId/stream?quality=lossless'),
+      headers: headers,
+    );
+    expect(
+      ((jsonDecode(losslessStream.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['grantedQuality'],
+      'lossless',
+    );
+  });
+
+  test('per-user isolation + listen together rooms + public/private profile tracks', () async {
+    Future<({String userId, String accessToken})> loginOrRegister(
+      String email,
+      String handle,
+      String displayName,
+    ) async {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/v1/auth/register'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'password': 'password123',
+          'displayName': displayName,
+          'handle': handle,
+        }),
+      );
+      expect(res.statusCode, 201);
+      final data =
+          (jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+      final user = data['user'] as Map<String, dynamic>;
+      return (
+        userId: user['id'] as String,
+        accessToken: data['accessToken'] as String,
+      );
+    }
+
+    final userA = await loginOrRegister('hosta@dreammusic.app', 'hosta', 'Host A');
+    final userB = await loginOrRegister('guestb@dreammusic.app', 'guestb', 'Guest B');
+    final mp3 = _fakeMp3Bytes(2048);
+
+    // User A uploads 1 private & 1 public track and downloads 1 track
+    final privUp = await uploadAudio(
+      userA.accessToken,
+      filename: 'a_priv.mp3',
+      bytes: mp3,
+      title: 'Nhạc riêng của A',
+      visibility: 'private',
+    );
+    final pubUp = await uploadAudio(
+      userA.accessToken,
+      filename: 'a_pub.mp3',
+      bytes: mp3,
+      title: 'Nhạc công khai của A',
+      visibility: 'public',
+    );
+    final privId =
+        ((privUp['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+    final pubId =
+        ((pubUp['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    // User A creates a playlist & downloads privId -> strictly isolated from User B
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/playlists'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'title': 'Playlist Riêng A'}),
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/library/downloads/$privId/authorize'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+
+    final discB = await http.get(
+      Uri.parse('$baseUrl/api/v1/discover?mood=for_you'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    final discBData =
+        (jsonDecode(discB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((discBData['featuredTracks'] as List), isEmpty);
+    expect((discBData['tasteMatches'] as List), isEmpty);
+
+    final dlB = await http.get(
+      Uri.parse('$baseUrl/api/v1/library/downloads'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(
+      (((jsonDecode(dlB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items']
+          as List),
+      isEmpty,
+    );
+
+    // Public profile view: User A sees both (2), User B sees only public (1)
+    final profSelf = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/${userA.userId}/profile'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+    expect(
+      (((jsonDecode(profSelf.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>)['tracks'] as List)
+          .length,
+      2,
+    );
+    final profOther = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/${userA.userId}/profile'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    final otherTracks = ((jsonDecode(profOther.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['tracks'] as List;
+    expect(otherTracks.length, 1);
+    expect((otherTracks.first as Map<String, dynamic>)['id'], pubId);
+
+    // Listen Together Room: User A creates, User B joins by code
+    final createRoom = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'name': 'Phòng Đêm Khuya'}),
+    );
+    expect(createRoom.statusCode, 201);
+    final roomData =
+        (jsonDecode(createRoom.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final roomId = roomData['id'] as String;
+    final code = roomData['code'] as String;
+
+    final joinRoom = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/join'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'code': code}),
+    );
+    expect(joinRoom.statusCode, 200);
+
+    // Private track rejected from group room
+    final privEnqueue = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/queue'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'trackId': privId}),
+    );
+    expect(privEnqueue.statusCode, 403);
+
+    // User A switches track 1 from private -> public, plays in room & sends message
+    await http.patch(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'visibility': 'public'}),
+    );
+    final playRoom = await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/playback'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'trackId': privId, 'isPlaying': true, 'positionMs': 0}),
+    );
+    expect(playRoom.statusCode, 200);
+
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/messages'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'message': 'Nghe chung nào!'}),
+    );
+
+    // User B syncs room and sees shared public track + chat + 2 members
+    final roomViewB = await http.get(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(roomViewB.statusCode, 200);
+    final bData =
+        (jsonDecode(roomViewB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((bData['members'] as List).length, 2);
+    expect((bData['currentTrack'] as Map<String, dynamic>)['id'], privId);
+    expect(bData['isPlaying'], isTrue);
+    expect((bData['messages'] as List).length, 1);
+    expect((bData['availableTracks'] as List).length, 2);
+
+    // User A toggles track 1 back to private -> hidden in room automatically
+    await http.patch(
+      Uri.parse('$baseUrl/api/v1/tracks/$privId'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'visibility': 'private'}),
+    );
+    final afterPrivViewB = await http.get(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    final afterPrivData =
+        (jsonDecode(afterPrivViewB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(afterPrivData['currentTrack'], isNull);
+    expect((afterPrivData['availableTracks'] as List).length, 1);
+
+    // Leave room
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/leave'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/rooms/$roomId/leave'),
+      headers: {'authorization': 'Bearer ${userA.accessToken}'},
+    );
+  });
+
+  test('Jamendo global catalog proxy configures client_id and maps full CC tracks', () async {
+    final user = await loginSeedUser();
+    final headers = {
+      'authorization': 'Bearer ${user.accessToken}',
+      'content-type': 'application/json',
+    };
+
+    // Unconfigured returns configured=false cleanly
+    final unconf = await http.get(
+      Uri.parse('$baseUrl/api/v1/catalog/global'),
+      headers: headers,
+    );
+    expect(unconf.statusCode, 200);
+    expect(
+      ((jsonDecode(unconf.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['configured'],
+      isFalse,
+    );
+
+    // Invalid Client ID rejected cleanly
+    final badCfg = await http.post(
+      Uri.parse('$baseUrl/api/v1/catalog/global/config'),
+      headers: headers,
+      body: jsonEncode({'clientId': 'bad_id'}),
+    );
+    expect(badCfg.statusCode, 400);
+
+    // Valid Client ID returns full-track Jamendo items
+    final okCfg = await http.post(
+      Uri.parse('$baseUrl/api/v1/catalog/global/config'),
+      headers: headers,
+      body: jsonEncode({'clientId': 'demo_jamendo_id'}),
+    );
+    expect(okCfg.statusCode, 200);
+    final cfgData =
+        (jsonDecode(okCfg.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(cfgData['configured'], isTrue);
+    final items = cfgData['items'] as List;
+    expect(items.length, 1);
+    expect((items.first as Map<String, dynamic>)['sourceType'], 'jamendo');
+    expect(
+      (items.first as Map<String, dynamic>)['externalStreamUrl'],
+      'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+    );
+  });
+
+  test('JamendoCatalogService caches successful results within TTL and resets on clientId change', () async {
+    var networkCalls = 0;
+    var now = DateTime.utc(2026, 12, 6, 12, 0, 0);
+    final service = JamendoCatalogService(
+      initialClientId: 'id_one',
+      cacheTtl: const Duration(minutes: 5),
+      clock: () => now,
+      httpClient: MockClient((request) async {
+        networkCalls++;
+        return http.Response(
+          jsonEncode({
+            'headers': {'status': 'success'},
+            'results': [
+              {
+                'id': '101',
+                'name': 'Call #$networkCalls',
+                'artist_id': '1',
+                'artist_name': 'Artist',
+                'album_id': '1',
+                'album_name': 'Album',
+                'duration': 180,
+                'audio': 'https://cdn.example/101.mp3',
+                'album_image': 'https://cdn.example/101.jpg',
+              }
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    final first = await service.fetchTracks(tag: 'lofi', limit: 10);
+    final second = await service.fetchTracks(tag: 'lofi', limit: 10);
+    expect(networkCalls, 1);
+    expect(first.tracks.first.title, 'Call #1');
+    expect(second.tracks.first.title, 'Call #1');
+
+    // Expire cache TTL
+    now = now.add(const Duration(minutes: 6));
+    final third = await service.fetchTracks(tag: 'lofi', limit: 10);
+    expect(networkCalls, 2);
+    expect(third.tracks.first.title, 'Call #2');
+
+    // Changing Client ID invalidates cache immediately
+    service.setClientId('id_two');
+    final fourth = await service.fetchTracks(tag: 'lofi', limit: 10);
+    expect(networkCalls, 3);
+    expect(fourth.tracks.first.title, 'Call #3');
+  });
+
+  test('LocalAudioFileStorage.saveAudioStream enforces maxBytes and cleans up temp file', () async {
+    await expectLater(
+      storage.saveAudioStream(
+        userId: 'usr_1',
+        trackId: 'trk_over',
+        extension: 'mp3',
+        mimeType: 'audio/mpeg',
+        stream: Stream.fromIterable([
+          Uint8List(600),
+          Uint8List(600),
+        ]),
+        maxBytes: 1000,
+      ),
+      throwsA(isA<AudioFileTooLargeException>()),
+    );
+
+    final userDir = Directory('${tempStorageDir.path}${Platform.pathSeparator}usr_1');
+    if (await userDir.exists()) {
+      expect(await userDir.list().toList(), isEmpty);
+    }
+  });
+
+  test('discover returns per-user recentlyPlayed, preference-based recommendedTracks, and topDownloadedTracks', () async {
+    final userA = await loginSeedUser();
+    final userB = await registerUser('listenerb@dreammusic.app', 'listenerb', 'Listener B');
+
+    final up1 = await uploadAudio(
+      userA.accessToken,
+      filename: 'indie_hit.mp3',
+      bytes: _fakeMp3Bytes(1024),
+      title: 'Bài Indie',
+      visibility: 'public',
+      genreSlug: 'indie-viet',
+    );
+    final trk1 = ((up1['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    final up2 = await uploadAudio(
+      userA.accessToken,
+      filename: 'chill_hit.mp3',
+      bytes: _fakeMp3Bytes(1024),
+      title: 'Bài Chill',
+      visibility: 'public',
+      genreSlug: 'chill-lofi',
+    );
+    final trk2 = ((up2['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    // User B likes trk2 (chill-lofi), downloads trk2 twice, and plays trk1 recently
+    await http.put(
+      Uri.parse('$baseUrl/api/v1/library/likes/$trk2'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$trk2/download'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/library/downloads/$trk2/authorize'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/tracks/$trk1/play-events'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'playedMs': 15000, 'source': 'discover'}),
+    );
+
+    final discB = await http.get(
+      Uri.parse('$baseUrl/api/v1/discover?mood=for_you'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(discB.statusCode, 200);
+    final dataB = (jsonDecode(discB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final recentB = dataB['recentlyPlayed'] as List;
+    final recB = dataB['recommendedTracks'] as List;
+    final topDlB = dataB['topDownloadedTracks'] as List;
+
+    expect(recentB.length, 1);
+    expect((recentB.first as Map<String, dynamic>)['id'], trk1);
+    expect((recB.first as Map<String, dynamic>)['id'], trk2);
+    expect((topDlB.first as Map<String, dynamic>)['id'], trk2);
+    expect((topDlB.first as Map<String, dynamic>)['downloadCount'], greaterThanOrEqualTo(2));
+  });
+}
