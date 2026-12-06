@@ -150,6 +150,7 @@ class DreamTrack {
     this.mimeType = 'audio/mpeg',
     this.fileSizeBytes = 0,
     this.visibility = 'private',
+    this.downloadCount = 0,
     this.sourceType = 'upload',
     this.externalStreamUrl = '',
   });
@@ -167,6 +168,7 @@ class DreamTrack {
   final String mimeType;
   final int fileSizeBytes;
   final String visibility;
+  final int downloadCount;
   final bool isLiked;
   final bool isDownloaded;
   final String sourceType;
@@ -176,6 +178,7 @@ class DreamTrack {
     bool? isLiked,
     bool? isDownloaded,
     String? visibility,
+    int? downloadCount,
     String? title,
     String? artistName,
   }) {
@@ -193,6 +196,7 @@ class DreamTrack {
       mimeType: mimeType,
       fileSizeBytes: fileSizeBytes,
       visibility: visibility ?? this.visibility,
+      downloadCount: downloadCount ?? this.downloadCount,
       isLiked: isLiked ?? this.isLiked,
       isDownloaded: isDownloaded ?? this.isDownloaded,
       sourceType: sourceType,
@@ -215,6 +219,7 @@ class DreamTrack {
       mimeType: json['mimeType'] as String? ?? 'audio/mpeg',
       fileSizeBytes: (json['fileSizeBytes'] as num? ?? 0).toInt(),
       visibility: json['visibility'] as String? ?? 'private',
+      downloadCount: (json['downloadCount'] as num? ?? 0).toInt(),
       isLiked: json['isLiked'] as bool? ?? false,
       isDownloaded: json['isDownloaded'] as bool? ?? false,
       sourceType: json['sourceType'] as String? ?? 'upload',
@@ -309,12 +314,18 @@ class DreamDiscoverData {
     this.heroMix,
     required this.tasteMatches,
     required this.featuredTracks,
+    this.recentlyPlayed = const [],
+    this.recommendedTracks = const [],
+    this.topDownloadedTracks = const [],
   });
 
   final List<DreamMood> moods;
   final DreamHeroMix? heroMix;
   final List<DreamPlaylist> tasteMatches;
   final List<DreamTrack> featuredTracks;
+  final List<DreamTrack> recentlyPlayed;
+  final List<DreamTrack> recommendedTracks;
+  final List<DreamTrack> topDownloadedTracks;
 
   factory DreamDiscoverData.fromJson(Map<String, dynamic> json) {
     final heroRaw = json['heroMix'] as Map<String, dynamic>?;
@@ -329,6 +340,18 @@ class DreamDiscoverData {
           .map(DreamPlaylist.fromJson)
           .toList(),
       featuredTracks: (json['featuredTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      recentlyPlayed: (json['recentlyPlayed'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      recommendedTracks: (json['recommendedTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      topDownloadedTracks: (json['topDownloadedTracks'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamTrack.fromJson)
           .toList(),

@@ -158,17 +158,18 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
   @override
   Widget build(BuildContext context) {
     final user = widget.controller.user;
+    final p = context.dream;
 
     return Scaffold(
-      backgroundColor: DreamColors.background,
+      backgroundColor: p.background,
       appBar: AppBar(
-        backgroundColor: DreamColors.background,
+        backgroundColor: p.background,
         elevation: 0,
-        leading: const BackButton(color: DreamColors.ink),
-        title: const Text(
+        leading: BackButton(color: p.ink),
+        title: Text(
           'Tài khoản & bảo mật',
           style: TextStyle(
-            color: DreamColors.ink,
+            color: p.ink,
             fontWeight: FontWeight.w800,
             fontSize: 19,
           ),
@@ -248,17 +249,17 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
               const SizedBox(height: 22),
 
               // Section 1: Personal Information
-              const Text(
+              Text(
                 'Thông tin cá nhân',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: DreamColors.ink),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.ink),
               ),
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: DreamColors.surface,
+                  color: p.surface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: DreamColors.border),
+                  border: Border.all(color: p.border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -328,17 +329,17 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
               const SizedBox(height: 22),
 
               // Section 2: Security & Password
-              const Text(
+              Text(
                 'Bảo mật & Mật khẩu',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: DreamColors.ink),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.ink),
               ),
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: DreamColors.surface,
+                  color: p.surface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: DreamColors.border),
+                  border: Border.all(color: p.border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -391,8 +392,8 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                         key: const Key('change_password_btn'),
                         onPressed: _savingPassword ? null : _changePassword,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: DreamColors.ink,
-                          foregroundColor: Colors.white,
+                          backgroundColor: p.chipSelectedBg,
+                          foregroundColor: p.chipSelectedFg,
                           shape: const StadiumBorder(),
                           elevation: 0,
                         ),
@@ -411,7 +412,7 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Phiên đăng nhập hoạt động',
                       maxLines: 1,
@@ -419,12 +420,12 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: DreamColors.ink,
+                        color: p.ink,
                       ),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.refresh_rounded, color: DreamColors.ink),
+                    icon: Icon(Icons.refresh_rounded, color: p.ink),
                     onPressed: _loadSessions,
                   ),
                 ],
@@ -434,9 +435,9 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: DreamColors.surface,
+                  color: p.surface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: DreamColors.border),
+                  border: Border.all(color: p.border),
                 ),
                 child: _loadingSessions
                     ? const Center(
@@ -446,29 +447,30 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                         ),
                       )
                     : _sessions.isEmpty
-                        ? const Text(
+                        ? Text(
                             'Phiên hiện tại đang hoạt động.',
-                            style: TextStyle(color: DreamColors.muted, fontSize: 13),
+                            style: TextStyle(color: p.muted, fontSize: 13),
                           )
                         : Column(
                             children: _sessions
                                 .map(
                                   (s) => ListTile(
                                     contentPadding: EdgeInsets.zero,
-                                    leading: const Icon(Icons.devices_rounded, color: DreamColors.ink),
+                                    leading: Icon(Icons.devices_rounded, color: p.ink),
                                     title: Text(
                                       s.deviceLabel,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontWeight: FontWeight.w700,
                                         fontSize: 14,
+                                        color: p.ink,
                                       ),
                                     ),
                                     subtitle: Text(
                                       'Mã phiên: ${s.id}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: DreamColors.muted,
+                                      style: TextStyle(
+                                        color: p.muted,
                                         fontSize: 11.5,
                                       ),
                                     ),
@@ -502,14 +504,14 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                 child: OutlinedButton.icon(
                   key: const Key('revoke_all_sessions_btn'),
                   onPressed: _revokeAllDevices,
-                  icon: const Icon(Icons.security_update_warning_outlined,
-                      size: 18, color: DreamColors.ink),
-                  label: const Text(
+                  icon: Icon(Icons.security_update_warning_outlined,
+                      size: 18, color: p.ink),
+                  label: Text(
                     'Đăng xuất khỏi tất cả thiết bị',
-                    style: TextStyle(color: DreamColors.ink, fontWeight: FontWeight.w700),
+                    style: TextStyle(color: p.ink, fontWeight: FontWeight.w700),
                   ),
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: DreamColors.border),
+                    side: BorderSide(color: p.border),
                     shape: const StadiumBorder(),
                   ),
                 ),
@@ -527,7 +529,7 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                     style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFDECEC),
+                    backgroundColor: p.dangerBg,
                     foregroundColor: Colors.redAccent,
                     shape: const StadiumBorder(),
                     elevation: 0,

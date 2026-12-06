@@ -199,17 +199,18 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final pl = _playlist;
+    final p = context.dream;
 
     return Scaffold(
-      backgroundColor: DreamColors.background,
+      backgroundColor: p.background,
       appBar: AppBar(
-        backgroundColor: DreamColors.background,
+        backgroundColor: p.background,
         elevation: 0,
-        leading: const BackButton(color: DreamColors.ink),
+        leading: BackButton(color: p.ink),
         title: Text(
           pl?.title ?? 'Playlist',
-          style: const TextStyle(
-            color: DreamColors.ink,
+          style: TextStyle(
+            color: p.ink,
             fontWeight: FontWeight.w800,
             fontSize: 18,
           ),
@@ -219,7 +220,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
             IconButton(
               key: const Key('playlist_edit_btn'),
               tooltip: 'Chỉnh sửa playlist',
-              icon: const Icon(Icons.edit_outlined, color: DreamColors.ink),
+              icon: Icon(Icons.edit_outlined, color: p.ink),
               onPressed: _showEditDialog,
             ),
           if (_canEdit)
@@ -381,12 +382,12 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 18),
-                      const Text(
+                      Text(
                         'Danh sách bài hát',
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
-                          color: DreamColors.ink,
+                          color: p.ink,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -394,15 +395,15 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                         Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
-                            color: DreamColors.surface,
+                            color: p.surface,
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: DreamColors.border),
+                            border: Border.all(color: p.border),
                           ),
                           child: Column(
                             children: [
-                              const Text(
+                              Text(
                                 'Playlist này chưa có bài hát nào.',
-                                style: TextStyle(color: DreamColors.muted),
+                                style: TextStyle(color: p.muted),
                               ),
                               if (_canEdit) ...[
                                 const SizedBox(height: 10),
@@ -424,10 +425,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                           (track) => Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: Material(
-                              color: DreamColors.surface,
+                              color: p.surface,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
-                                side: const BorderSide(color: DreamColors.border),
+                                side: BorderSide(color: p.border),
                               ),
                               child: ListTile(
                                 key: Key('playlist_track_${track.id}'),
@@ -447,13 +448,13 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                 track.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: p.ink),
                               ),
                               subtitle: Text(
                                 track.artistName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                                style: TextStyle(fontSize: 12, color: p.muted),
                               ),
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -469,7 +470,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                           : Icons.favorite_border_rounded,
                                       color: track.isLiked
                                           ? const Color(0xFF72A61D)
-                                          : DreamColors.muted,
+                                          : p.muted,
                                       size: 20,
                                     ),
                                   ),

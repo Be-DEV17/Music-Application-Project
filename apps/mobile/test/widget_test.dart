@@ -1,14 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dream_music/main.dart';
 import 'package:dream_music/services/dream_api_client.dart';
 import 'package:dream_music/services/dream_audio_player.dart';
+import 'package:dream_music/services/dream_session_storage.dart';
 import 'package:dream_music/state/dream_app_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
-http.Client _buildMockHttpClient() {
+http.Client _buildMockHttpClient({bool failExpiredJwt = false}) {
   var isPlus = false;
   var jamendoConfigured = false;
   var displayName = 'Minh Anh';
@@ -18,6 +20,8 @@ http.Client _buildMockHttpClient() {
   final List<Map<String, dynamic>> playlists = [];
   final Set<String> likedIds = {};
   final Set<String> downloadedIds = {};
+  final Map<String, int> downloadCounts = {};
+  final List<String> recentTrackIds = [];
   final List<Map<String, dynamic>> rooms = [];
   final List<Map<String, dynamic>> sessions = [
     {
@@ -53,6 +57,7 @@ http.Client _buildMockHttpClient() {
   List<Map<String, dynamic>> hydratedTracks() => tracks
       .map((t) => {
             ...t,
+            'downloadCount': downloadCounts[t['id']] ?? 0,
             'isLiked': likedIds.contains(t['id']),
             'isDownloaded': downloadedIds.contains(t['id']),
           })
@@ -81,6 +86,9 @@ http.Client _buildMockHttpClient() {
     if (path == '/api/v1/auth/login') {
       return ok({'accessToken': 'mock_jwt', 'refreshToken': 'mock_rf', 'user': userJson()});
     }
+    if (path == '/api/v1/auth/refresh') {
+      return ok({'accessToken': 'mock_jwt_2', 'refreshToken': 'mock_rf_2', 'user': userJson()});
+    }
     if (path == '/api/v1/auth/logout') {
       return ok({'loggedOut': true});
     }
@@ -107,10 +115,27 @@ http.Client _buildMockHttpClient() {
       return ok(userJson());
     }
     if (path == '/api/v1/users/me') {
+      if (failExpiredJwt &&
+          request.headers['authorization'] == 'Bearer expired_jwt') {
+        return http.Response(
+          jsonEncode({
+            'success': false,
+            'error': {'code': 'UNAUTHORIZED', 'message': 'Expired'},
+          }),
+          401,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
       return ok(userJson());
     }
     if (path == '/api/v1/discover') {
       final mood = request.url.queryParameters['mood'] ?? 'for_you';
+      final all = hydratedTracks();
+      final recent = recentTrackIds
+          .map((id) => all.where((t) => t['id'] == id).firstOrNull)
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      final topDl = all.where((t) => (t['downloadCount'] as int? ?? 0) > 0).toList();
       return ok({
         'moods': [
           {'id': 'for_you', 'label': 'Dành cho bạn', 'active': mood == 'for_you'},
@@ -120,7 +145,24 @@ http.Client _buildMockHttpClient() {
         ],
         'heroMix': null,
         'tasteMatches': playlists,
-        'featuredTracks': hydratedTracks(),
+        'featuredTracks': all,
+        'recentlyPlayed': recent,
+        'recommendedTracks': all,
+        'topDownloadedTracks': topDl,
+      });
+    }
+    if (path.startsWith('/api/v1/genres/')) {
+      final slug = path.split('/').last;
+      return ok({
+        'genre': {
+          'slug': slug,
+          'name': 'Indie Việt',
+          'subtitle': 'TỰ DO & MỘNG MƠ',
+          'accentColor': '#DDF2A9',
+          'indexLabel': '01',
+        },
+        'tracks': hydratedTracks().where((t) => t['genreSlug'] == slug).toList(),
+        'playlists': const [],
       });
     }
     if (path == '/api/v1/genres') {
@@ -500,6 +542,7 @@ void main() {
     final controller = DreamAppController(
       api: api,
       audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
       autoLoginDemo: false,
     );
     addTearDown(controller.dispose);
@@ -516,7 +559,7 @@ void main() {
     expect(find.text('Chưa có bài nhạc nào.'), findsOneWidget);
     expect(find.byKey(const Key('discover_upload_cta_btn')), findsOneWidget);
 
-    // 3. Upload a real audio file via controller & verify it appears + plays
+    // 3. Upload a real audio file via controller & verify Discover sections (Recent, Genres, Recommended, Library)
     final uploaded = await controller.uploadTrackFile(
       bytes: [0x49, 0x44, 0x33, 0x03],
       filename: 'my_song.mp3',
@@ -528,18 +571,42 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(Key('discover_track_${uploaded.id}')), findsOneWidget);
+    expect(find.byKey(const Key('discover_genres_list')), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(Key('discover_track_${uploaded.id}')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(Key('discover_track_${uploaded.id}')));
     await tester.pumpAndSettle();
     expect(controller.isPlaying, isTrue);
+    expect(find.byKey(const Key('discover_recent_carousel')), findsOneWidget);
+    expect(find.byKey(Key('recent_track_${uploaded.id}')), findsOneWidget);
 
-    // 3b. Connect Jamendo Global Catalog on Discover & play full CC track
+    // 3a. Open Genre detail sheet on Discover
+    await tester.ensureVisible(find.byKey(const Key('discover_genre_indie-viet')));
+    await tester.tap(find.byKey(const Key('discover_genre_indie-viet')));
+    await tester.pumpAndSettle();
+    expect(find.text('Phát hết'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 40));
+    await tester.pumpAndSettle();
+
+    // 3b. Jamendo key input is hidden from Discover -> open Settings, toggle Dark Mode & connect Jamendo
+    expect(find.byKey(const Key('jamendo_client_id_input')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('discover_settings_btn')));
+    await tester.tap(find.byKey(const Key('discover_settings_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('settings_dark_mode_switch')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('settings_dark_mode_switch')));
+    await tester.pumpAndSettle();
+    expect(controller.isDarkMode, isTrue);
+
     await tester.ensureVisible(find.byKey(const Key('jamendo_client_id_input')));
     await tester.enterText(find.byKey(const Key('jamendo_client_id_input')), 'demo_id');
     await tester.ensureVisible(find.byKey(const Key('jamendo_connect_btn')));
     await tester.tap(find.byKey(const Key('jamendo_connect_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('global_track_jam_1848357')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('global_track_jam_1848357')));
@@ -765,4 +832,73 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('DreamAppController restores session with refresh rotation, isolates position ticks, and triggers sleep timer', () async {
+    final storage = MemoryDreamSessionStorage();
+    await storage.saveDarkMode(true);
+    await storage.saveBaseUrl('http://192.168.1.50:8080');
+    await storage.saveTokens(accessToken: 'expired_jwt', refreshToken: 'valid_rf');
+
+    final api = DreamApiClient(
+      baseUrl: 'http://localhost:8080',
+      httpClient: _buildMockHttpClient(failExpiredJwt: true),
+    );
+
+    final posStreamCtrl = StreamController<Duration>.broadcast();
+    var pauseCount = 0;
+    final fakePlayer = _TestAudioPlayer(
+      positionStream: posStreamCtrl.stream,
+      onPause: () => pauseCount++,
+    );
+
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: fakePlayer,
+      sessionStorage: storage,
+    );
+    addTearDown(() async {
+      await posStreamCtrl.close();
+      controller.dispose();
+    });
+
+    await controller.initialize();
+    expect(controller.isAuthenticated, isTrue);
+    expect(controller.isDarkMode, isTrue);
+    expect(api.baseUrl, 'http://192.168.1.50:8080');
+    expect(api.accessToken, 'mock_jwt_2');
+    expect((await storage.readTokens()).refreshToken, 'mock_rf_2');
+
+    // Wait for background lazy-load (_loadSecondaryWorkspace) to finish before counting tick rebuilds
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+
+    // Position updates go to positionMsNotifier without rebuilding the whole controller
+    var controllerNotifications = 0;
+    controller.addListener(() => controllerNotifications++);
+    posStreamCtrl.add(const Duration(seconds: 12));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(controller.positionMs, 12000);
+    expect(controllerNotifications, 0);
+
+    // Real Sleep Timer countdown pauses playback when expired
+    controller.isPlaying = true;
+    controller.sleepTimerDurationOverride = const Duration(milliseconds: 40);
+    await controller.updateSleepTimer(15);
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    expect(controller.isPlaying, isFalse);
+    expect(pauseCount, 1);
+  });
+}
+
+class _TestAudioPlayer extends NoopDreamAudioPlayer {
+  _TestAudioPlayer({
+    required this.positionStream,
+    required this.onPause,
+  });
+
+  @override
+  final Stream<Duration> positionStream;
+  final void Function() onPause;
+
+  @override
+  Future<void> pause() async => onPause();
 }

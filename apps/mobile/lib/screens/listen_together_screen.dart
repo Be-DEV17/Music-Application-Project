@@ -386,13 +386,14 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
   }
 
   Widget _buildLobby(BuildContext context) {
+    final p = context.dream;
     final rooms = controller.availableRooms;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -402,13 +403,13 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       fontSize: 30,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.9,
-                      color: DreamColors.ink,
+                      color: p.ink,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
                     'Tạo nhóm nghe nhạc & bật Public nhạc từ Profile của bạn.',
-                    style: TextStyle(fontSize: 13, color: DreamColors.muted),
+                    style: TextStyle(fontSize: 13, color: p.muted),
                   ),
                 ],
               ),
@@ -416,7 +417,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
             IconButton(
               tooltip: 'Làm mới danh sách phòng',
               onPressed: controller.refreshRooms,
-              icon: const Icon(Icons.refresh_rounded, color: DreamColors.ink),
+              icon: Icon(Icons.refresh_rounded, color: p.ink),
             ),
           ],
         ),
@@ -508,9 +509,9 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
           ),
         ),
         const SizedBox(height: 20),
-        const Text(
+        Text(
           'Phòng đang hoạt động',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: DreamColors.ink),
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.ink),
         ),
         const SizedBox(height: 10),
         if (rooms.isEmpty)
@@ -518,12 +519,12 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
             width: double.infinity,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: DreamColors.surfaceSoft,
+              color: p.surfaceSoft,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Text(
+            child: Text(
               'Chưa có phòng nghe nào đang mở. Hãy tạo phòng mới ở trên!',
-              style: TextStyle(color: DreamColors.muted, fontSize: 13),
+              style: TextStyle(color: p.muted, fontSize: 13),
             ),
           )
         else
@@ -534,9 +535,9 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                 key: Key('room_card_${r.id}'),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: DreamColors.surface,
+                  color: p.surface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: DreamColors.border),
+                  border: Border.all(color: p.border),
                 ),
                 child: Row(
                   children: [
@@ -558,24 +559,28 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                             r.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                              color: p.ink,
+                            ),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             'Mã: ${r.code} • Host: ${r.hostDisplayName} • ${r.memberCount} thành viên',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                            style: TextStyle(fontSize: 12, color: p.muted),
                           ),
                           if (r.currentTrack != null)
                             Text(
                               'Đang phát: ${r.currentTrack!.title}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
-                                color: DreamColors.ink,
+                                color: p.ink,
                               ),
                             ),
                         ],
@@ -613,7 +618,8 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
     );
   }
 
-  List<Widget> _buildRoomPublicPoolSection(DreamListeningRoom room) {
+  List<Widget> _buildRoomPublicPoolSection(BuildContext context, DreamListeningRoom room) {
+    final p = context.dream;
     final poolSource = room.availableTracks.isNotEmpty
         ? room.availableTracks
         : controller.myUploadedTracks.where((t) => t.visibility == 'public').toList();
@@ -628,10 +634,10 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
           Expanded(
             child: Text(
               'Nhạc Public từ thành viên (${poolSource.length})',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w800,
-                color: DreamColors.ink,
+                color: p.ink,
               ),
             ),
           ),
@@ -648,11 +654,11 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
         ],
       ),
       if (poolSource.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 6),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Text(
             'Chưa có thành viên nào bật Public bài hát. Vào tab "Profile của tôi" để bật Public.',
-            style: TextStyle(fontSize: 12, color: DreamColors.muted),
+            style: TextStyle(fontSize: 12, color: p.muted),
           ),
         )
       else
@@ -672,13 +678,15 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
               pTrack.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: p.ink),
             ),
             subtitle: Text(
               '${pTrack.artistName} • ${inQueue ? "Đã có trong hàng chờ" : "Public"}',
               style: TextStyle(
                 fontSize: 11.5,
-                color: inQueue ? const Color(0xFF2E6F1E) : DreamColors.muted,
+                color: inQueue
+                    ? (p.isDark ? DreamColors.lime : const Color(0xFF2E6F1E))
+                    : p.muted,
               ),
             ),
             trailing: Row(
@@ -688,13 +696,13 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                   IconButton(
                     key: Key('pool_enqueue_${pTrack.id}'),
                     tooltip: 'Thêm vào hàng chờ nhóm',
-                    icon: const Icon(Icons.playlist_add_rounded, color: DreamColors.ink),
+                    icon: Icon(Icons.playlist_add_rounded, color: p.ink),
                     onPressed: () => controller.enqueueTrackInActiveRoom(pTrack),
                   ),
                 IconButton(
                   key: Key('pool_play_${pTrack.id}'),
                   tooltip: 'Phát ngay trong nhóm',
-                  icon: const Icon(Icons.play_circle_filled_rounded, color: DreamColors.ink),
+                  icon: Icon(Icons.play_circle_filled_rounded, color: p.ink),
                   onPressed: () => controller.playTrackInActiveRoom(pTrack),
                 ),
               ],
@@ -705,6 +713,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
   }
 
   Widget _buildActiveRoom(BuildContext context, DreamListeningRoom room) {
+    final p = context.dream;
     final track = room.currentTrack;
     const subTabs = [
       (0, 'Hàng chờ & Chat'),
@@ -725,10 +734,10 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                     room.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w800,
-                      color: DreamColors.ink,
+                      color: p.ink,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -753,7 +762,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       ),
                       Text(
                         '${room.members.length} thành viên • Host: ${room.hostDisplayName}',
-                        style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                        style: TextStyle(fontSize: 12, color: p.muted),
                       ),
                     ],
                   ),
@@ -764,7 +773,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
               key: const Key('sync_room_btn'),
               tooltip: 'Đồng bộ phát nhạc theo phòng',
               onPressed: () => controller.syncActiveRoom(forceSync: true),
-              icon: const Icon(Icons.sync_rounded, color: DreamColors.ink),
+              icon: Icon(Icons.sync_rounded, color: p.ink),
             ),
             TextButton(
               key: const Key('leave_room_btn'),
@@ -939,10 +948,10 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                   label: Text(tab.$2),
                   selected: selected,
                   showCheckmark: false,
-                  selectedColor: DreamColors.ink,
-                  backgroundColor: DreamColors.surfaceSoft,
+                  selectedColor: p.chipSelectedBg,
+                  backgroundColor: p.surfaceSoft,
                   labelStyle: TextStyle(
-                    color: selected ? Colors.white : DreamColors.ink,
+                    color: selected ? p.chipSelectedFg : p.ink,
                     fontWeight: FontWeight.w700,
                     fontSize: 12.5,
                   ),
@@ -954,17 +963,17 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
         ),
         const SizedBox(height: 14),
         if (_roomSubTab == 0) ...[
-          const Text(
+          Text(
             'Hàng chờ công khai của nhóm',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.ink),
           ),
           const SizedBox(height: 8),
           if (room.queue.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
                 'Hàng chờ trống. Vào tab "Profile của tôi" hoặc bấm vào thành viên để chọn bài Public.',
-                style: TextStyle(fontSize: 12.5, color: DreamColors.muted),
+                style: TextStyle(fontSize: 12.5, color: p.muted),
               ),
             )
           else
@@ -983,39 +992,39 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                   qTrack.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
                 ),
                 subtitle: Text(
                   '${qTrack.artistName} • Public',
-                  style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                  style: TextStyle(fontSize: 12, color: p.muted),
                 ),
                 trailing: IconButton(
-                  icon: const Icon(Icons.play_arrow_rounded, color: DreamColors.ink),
+                  icon: Icon(Icons.play_arrow_rounded, color: p.ink),
                   onPressed: () => controller.playTrackInActiveRoom(qTrack),
                 ),
               ),
             ),
-          ..._buildRoomPublicPoolSection(room),
+          ..._buildRoomPublicPoolSection(context, room),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             'Trò chuyện nhóm',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.ink),
           ),
           const SizedBox(height: 8),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: DreamColors.surfaceSoft,
+              color: p.surfaceSoft,
               borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (room.messages.isEmpty)
-                  const Text(
+                  Text(
                     'Chưa có tin nhắn nào. Hãy gửi lời chào đến cả nhóm!',
-                    style: TextStyle(fontSize: 12.5, color: DreamColors.muted),
+                    style: TextStyle(fontSize: 12.5, color: p.muted),
                   )
                 else
                   ...room.messages.map(
@@ -1023,7 +1032,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Text.rich(
                         TextSpan(
-                          style: const TextStyle(fontSize: 13, color: DreamColors.ink),
+                          style: TextStyle(fontSize: 13, color: p.ink),
                           children: [
                             TextSpan(
                               text: '${msg.displayName}: ',
@@ -1042,10 +1051,12 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       child: TextField(
                         key: const Key('room_chat_input'),
                         controller: _chatCtrl,
+                        style: TextStyle(color: p.ink),
                         decoration: InputDecoration(
                           hintText: 'Nhắn tin trong nhóm...',
+                          hintStyle: TextStyle(color: p.muted),
                           filled: true,
-                          fillColor: Colors.white,
+                          fillColor: p.surface,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -1058,7 +1069,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                     IconButton(
                       key: const Key('room_chat_send_btn'),
                       onPressed: _sendChat,
-                      icon: const Icon(Icons.send_rounded, color: DreamColors.ink),
+                      icon: Icon(Icons.send_rounded, color: p.ink),
                     ),
                   ],
                 ),
@@ -1066,9 +1077,9 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
             ),
           ),
         ] else if (_roomSubTab == 1) ...[
-          const Text(
+          Text(
             'Thành viên trong nhóm',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.ink),
           ),
           const SizedBox(height: 8),
           ...room.members.map(
@@ -1085,15 +1096,15 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
               ),
               title: Text(
                 '${m.displayName}${m.isHost ? " (Host)" : ""}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                style: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
               ),
               subtitle: Text(
                 '@${m.handle} • ${m.publicTrackCount} bài Public',
-                style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                style: TextStyle(fontSize: 12, color: p.muted),
               ),
-              trailing: const Text(
+              trailing: Text(
                 'Xem Profile →',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: DreamColors.ink),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: p.ink),
               ),
               onTap: () => _openMemberProfileSheet(m),
             ),

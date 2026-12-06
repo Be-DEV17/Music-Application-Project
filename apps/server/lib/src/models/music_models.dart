@@ -133,6 +133,7 @@ class TrackItem {
     this.fileSizeBytes = 0,
     this.visibility = 'private',
     this.createdAt = '',
+    this.downloadCount = 0,
     this.sourceType = 'upload',
     this.externalStreamUrl = '',
   });
@@ -155,6 +156,7 @@ class TrackItem {
   final String genreSlug;
   final List<String> moodTags;
   final int playCount;
+  final int downloadCount;
   final bool isLiked;
   final bool isDownloaded;
   final List<LyricLine> lyrics;
@@ -171,6 +173,7 @@ class TrackItem {
     bool? isLiked,
     bool? isDownloaded,
     int? playCount,
+    int? downloadCount,
   }) =>
       TrackItem(
         id: id,
@@ -191,6 +194,7 @@ class TrackItem {
         genreSlug: genreSlug ?? this.genreSlug,
         moodTags: moodTags ?? this.moodTags,
         playCount: playCount ?? this.playCount,
+        downloadCount: downloadCount ?? this.downloadCount,
         isLiked: isLiked ?? this.isLiked,
         isDownloaded: isDownloaded ?? this.isDownloaded,
         lyrics: lyrics,
@@ -217,6 +221,7 @@ class TrackItem {
         'genreSlug': genreSlug,
         'moodTags': moodTags,
         'playCount': playCount,
+        'downloadCount': downloadCount,
         'isLiked': isLiked,
         'isDownloaded': isDownloaded,
         'sourceType': sourceType,
@@ -475,14 +480,20 @@ class DiscoverPayload {
     this.heroMix,
     required this.tasteMatches,
     required this.featuredTracks,
+    this.recentlyPlayed = const [],
+    this.recommendedTracks = const [],
+    this.topDownloadedTracks = const [],
   });
 
   final List<MoodChip> moods;
   final PlaylistItem? heroMix;
   final List<PlaylistItem> tasteMatches;
   final List<TrackItem> featuredTracks;
+  final List<TrackItem> recentlyPlayed;
+  final List<TrackItem> recommendedTracks;
+  final List<TrackItem> topDownloadedTracks;
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({String? viewerUserId}) => {
         'moods': moods.map((m) => m.toJson()).toList(),
         'heroMix': heroMix == null
             ? null
@@ -496,7 +507,14 @@ class DiscoverPayload {
                 'targetId': heroMix!.id,
               },
         'tasteMatches': tasteMatches.map((p) => p.toJson()).toList(),
-        'featuredTracks': featuredTracks.map((t) => t.toJson()).toList(),
+        'featuredTracks':
+            featuredTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'recentlyPlayed':
+            recentlyPlayed.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'recommendedTracks':
+            recommendedTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'topDownloadedTracks':
+            topDownloadedTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
       };
 }
 

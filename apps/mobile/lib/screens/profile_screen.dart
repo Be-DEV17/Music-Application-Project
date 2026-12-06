@@ -5,6 +5,7 @@ import '../widgets/dream_artwork.dart';
 import '../widgets/profile_visibility_tracks_card.dart';
 import 'account_security_screen.dart';
 import 'plus_payment_screen.dart';
+import 'settings_screen.dart';
 import 'upload_track_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
@@ -19,24 +20,26 @@ class ProfileScreen extends StatelessWidget {
       ('high', 'Cao (256 kbps)'),
       ('lossless', 'Lossless (FLAC)'),
     ];
+    final p = context.dream;
     await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: p.surface,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: Text(
                 'Chất lượng âm thanh',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink),
               ),
             ),
             ...qualities.map(
               (q) => ListTile(
-                title: Text(q.$2),
+                title: Text(q.$2, style: TextStyle(color: p.ink)),
                 trailing: controller.user?.audioQuality == q.$1
-                    ? const Icon(Icons.check_rounded, color: DreamColors.ink)
+                    ? Icon(Icons.check_rounded, color: p.isDark ? DreamColors.lime : p.ink)
                     : null,
                 onTap: () {
                   controller.updateAudioQuality(q.$1);
@@ -57,24 +60,26 @@ class ProfileScreen extends StatelessWidget {
       (30, '30 phút'),
       (60, '60 phút'),
     ];
+    final p = context.dream;
     await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: p.surface,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: Text(
                 'Hẹn giờ tắt nhạc',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink),
               ),
             ),
             ...timers.map(
               (t) => ListTile(
-                title: Text(t.$2),
+                title: Text(t.$2, style: TextStyle(color: p.ink)),
                 trailing: controller.user?.sleepTimerMinutes == t.$1
-                    ? const Icon(Icons.check_rounded, color: DreamColors.ink)
+                    ? Icon(Icons.check_rounded, color: p.isDark ? DreamColors.lime : p.ink)
                     : null,
                 onTap: () {
                   controller.updateSleepTimer(t.$1);
@@ -95,6 +100,7 @@ class ProfileScreen extends StatelessWidget {
       return const Center(child: CircularProgressIndicator());
     }
 
+    final p = context.dream;
     final qualityText = switch (user.audioQuality) {
       'standard' => 'Tiêu chuẩn',
       'high' => 'Cao',
@@ -108,7 +114,7 @@ class ProfileScreen extends StatelessWidget {
     return SafeArea(
       bottom: false,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 165),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -116,7 +122,7 @@ class ProfileScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -126,13 +132,13 @@ class ProfileScreen extends StatelessWidget {
                           fontSize: 32,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -1.0,
-                          color: DreamColors.ink,
+                          color: p.ink,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
                         'Thế giới âm nhạc của riêng bạn.',
-                        style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
+                        style: TextStyle(fontSize: 13.5, color: p.muted),
                       ),
                     ],
                   ),
@@ -141,30 +147,30 @@ class ProfileScreen extends StatelessWidget {
                 Container(
                   width: 40,
                   height: 40,
-                  decoration: const BoxDecoration(
-                    color: DreamColors.surfaceSoft,
+                  decoration: BoxDecoration(
+                    color: p.surfaceSoft,
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
-                    key: const Key('header_account_btn'),
-                    tooltip: 'Tài khoản & bảo mật',
+                    key: const Key('header_settings_btn'),
+                    tooltip: 'Cài đặt',
                     padding: EdgeInsets.zero,
                     onPressed: () {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => AccountSecurityScreen(controller: controller),
+                          builder: (_) => SettingsScreen(controller: controller),
                         ),
                       );
                     },
-                    icon: const Icon(Icons.settings_outlined, size: 20, color: DreamColors.ink),
+                    icon: Icon(Icons.settings_outlined, size: 20, color: p.ink),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Container(
                   width: 40,
                   height: 40,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFDECEC),
+                  decoration: BoxDecoration(
+                    color: p.dangerBg,
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
@@ -195,16 +201,16 @@ class ProfileScreen extends StatelessWidget {
                     children: [
                       Text(
                         user.displayName,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
-                          color: DreamColors.ink,
+                          color: p.ink,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         '@${user.handle}',
-                        style: const TextStyle(fontSize: 13, color: DreamColors.muted),
+                        style: TextStyle(fontSize: 13, color: p.muted),
                       ),
                       const SizedBox(height: 8),
                       InkWell(
@@ -220,15 +226,15 @@ class ProfileScreen extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           decoration: BoxDecoration(
-                            color: DreamColors.surfaceSoft,
+                            color: p.surfaceSoft,
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: const Text(
+                          child: Text(
                             'Chỉnh sửa hồ sơ ↗',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color: DreamColors.ink,
+                              color: p.ink,
                             ),
                           ),
                         ),
@@ -242,7 +248,7 @@ class ProfileScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(vertical: 16),
               decoration: BoxDecoration(
-                color: DreamColors.surfaceSoft,
+                color: p.surfaceSoft,
                 borderRadius: BorderRadius.circular(18),
               ),
               child: Row(
@@ -341,15 +347,28 @@ class ProfileScreen extends StatelessWidget {
               },
             ),
             const SizedBox(height: 22),
-            const Text(
+            Text(
               'Trải nghiệm của bạn',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
-                color: DreamColors.ink,
+                color: p.ink,
               ),
             ),
             const SizedBox(height: 8),
+            _SettingRow(
+              key: const Key('profile_settings_row'),
+              icon: Icons.tune_rounded,
+              title: 'Cài đặt ứng dụng (Sáng / Tối & Jamendo)',
+              trailingText: controller.isDarkMode ? 'Tối' : 'Sáng',
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SettingsScreen(controller: controller),
+                  ),
+                );
+              },
+            ),
             _SettingRow(
               key: const Key('profile_listen_together_row'),
               icon: Icons.groups_rounded,
@@ -403,7 +422,7 @@ class ProfileScreen extends StatelessWidget {
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFFDECEC),
+                  backgroundColor: p.dangerBg,
                   foregroundColor: Colors.redAccent,
                   shape: const StadiumBorder(),
                   elevation: 0,
@@ -425,21 +444,22 @@ class _StatColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return Expanded(
       child: Column(
         children: [
           Text(
             value,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w800,
-              color: DreamColors.ink,
+              color: p.ink,
             ),
           ),
           const SizedBox(height: 3),
           Text(
             label,
-            style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+            style: TextStyle(fontSize: 12, color: p.muted),
           ),
         ],
       ),
@@ -463,12 +483,13 @@ class _SettingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: Icon(icon, color: DreamColors.ink, size: 22),
+      leading: Icon(icon, color: p.ink, size: 22),
       title: Text(
         title,
-        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: DreamColors.ink),
+        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: p.ink),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -476,10 +497,10 @@ class _SettingRow extends StatelessWidget {
           if (trailingText.isNotEmpty)
             Text(
               trailingText,
-              style: const TextStyle(fontSize: 13, color: DreamColors.muted),
+              style: TextStyle(fontSize: 13, color: p.muted),
             ),
           const SizedBox(width: 4),
-          const Icon(Icons.chevron_right_rounded, color: DreamColors.muted),
+          Icon(Icons.chevron_right_rounded, color: p.muted),
         ],
       ),
       onTap: onTap,

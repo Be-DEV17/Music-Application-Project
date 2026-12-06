@@ -23,7 +23,7 @@ class FullPlayerSheet extends StatelessWidget {
         final track = controller.currentTrack;
         if (track == null) return const SizedBox.shrink();
         final durationMs = track.durationMs > 0 ? track.durationMs : 180000;
-        final progress = (controller.positionMs / durationMs).clamp(0.0, 1.0);
+        final sleepMinutes = controller.user?.sleepTimerMinutes ?? 0;
 
         return Container(
           height: MediaQuery.of(context).size.height * 0.9,
@@ -57,7 +57,9 @@ class FullPlayerSheet extends StatelessWidget {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      'HTTP Stream • ${controller.grantedQuality.toUpperCase()}',
+                      sleepMinutes > 0
+                          ? 'HTTP Stream • ${controller.grantedQuality.toUpperCase()} • ${sleepMinutes}p'
+                          : 'HTTP Stream • ${controller.grantedQuality.toUpperCase()}',
                       style: const TextStyle(
                         color: DreamColors.lime,
                         fontSize: 11,
@@ -143,24 +145,36 @@ class FullPlayerSheet extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: DreamColors.lime,
-                  inactiveTrackColor: Colors.white24,
-                  thumbColor: DreamColors.lime,
-                  trackHeight: 3,
-                ),
-                child: Slider(
-                  value: progress,
-                  onChanged: (v) => controller.seekTo((v * durationMs).round()),
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(_fmtMs(controller.positionMs), style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                  Text(_fmtMs(durationMs), style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                ],
+              ValueListenableBuilder<int>(
+                valueListenable: controller.positionMsNotifier,
+                builder: (context, posMs, _) {
+                  final progress = (posMs / durationMs).clamp(0.0, 1.0);
+                  return Column(
+                    children: [
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          activeTrackColor: DreamColors.lime,
+                          inactiveTrackColor: Colors.white24,
+                          thumbColor: DreamColors.lime,
+                          trackHeight: 3,
+                        ),
+                        child: Slider(
+                          value: progress,
+                          onChanged: (v) => controller.seekTo((v * durationMs).round()),
+                        ),
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(_fmtMs(posMs),
+                              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                          Text(_fmtMs(durationMs),
+                              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 14),
               Row(

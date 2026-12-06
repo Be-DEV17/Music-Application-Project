@@ -471,11 +471,79 @@ class InMemoryMusicRepository implements MusicRepository {
             .map((t) => _hydrateTrack(userId, t))
             .toList();
 
+    final visibleTracks = userId.isEmpty
+        ? const <TrackItem>[]
+        : _tracks.values
+            .where((t) => _canViewTrack(userId, t))
+            .where((t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug))
+            .map((t) => _hydrateTrack(userId, t))
+            .toList();
+
+    final user = _users[userId];
+    final seenRecent = <String>{};
+    final recentlyPlayed = <TrackItem>[];
+    for (final entry in (_listeningHistory[userId] ?? const <ListeningHistoryEntry>[])) {
+      if (seenRecent.add(entry.track.id)) {
+        final raw = _tracks[entry.track.id];
+        if (raw != null && _canViewTrack(userId, raw)) {
+          recentlyPlayed.add(_hydrateTrack(userId, raw));
+          if (recentlyPlayed.length >= 12) break;
+        }
+      }
+    }
+
+    final genreWeights = <String, int>{};
+    final artistWeights = <String, int>{};
+    if (user != null) {
+      for (final tid in user.likedTrackIds) {
+        final t = _tracks[tid];
+        if (t != null) {
+          genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 5;
+          artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 4;
+        }
+      }
+      for (final tid in user.downloadedTrackIds) {
+        final t = _tracks[tid];
+        if (t != null) {
+          genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 4;
+          artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 3;
+        }
+      }
+      for (final entry in (_listeningHistory[userId] ?? const <ListeningHistoryEntry>[]).take(30)) {
+        genreWeights[entry.track.genreSlug] = (genreWeights[entry.track.genreSlug] ?? 0) + 2;
+        artistWeights[entry.track.artistName] = (artistWeights[entry.track.artistName] ?? 0) + 2;
+      }
+    }
+
+    final recommendedTracks = [...visibleTracks]
+      ..sort((a, b) {
+        int score(TrackItem t) =>
+            (genreWeights[t.genreSlug] ?? 0) +
+            (artistWeights[t.artistName] ?? 0) +
+            (t.isLiked ? 3 : 0) +
+            (t.isDownloaded ? 2 : 0) +
+            t.downloadCount +
+            t.playCount;
+        return score(b).compareTo(score(a));
+      });
+
+    final topDownloadedTracks = visibleTracks
+        .where((t) => (user?.downloadCounts[t.id] ?? 0) > 0 || t.downloadCount > 0)
+        .toList()
+      ..sort((a, b) {
+        final aScore = (user?.downloadCounts[a.id] ?? 0) * 10 + a.downloadCount;
+        final bScore = (user?.downloadCounts[b.id] ?? 0) * 10 + b.downloadCount;
+        return bScore.compareTo(aScore);
+      });
+
     return DiscoverPayload(
       moods: moods,
       heroMix: matches.isNotEmpty ? matches.first : null,
       tasteMatches: matches,
       featuredTracks: featuredTracks,
+      recentlyPlayed: recentlyPlayed,
+      recommendedTracks: recommendedTracks.take(12).toList(),
+      topDownloadedTracks: topDownloadedTracks.take(12).toList(),
     );
   }
 
@@ -940,6 +1008,8 @@ class InMemoryMusicRepository implements MusicRepository {
     if (u == null || t == null || !_canViewTrack(userId, t)) return false;
     if (downloaded) {
       u.downloadedTrackIds.add(trackId);
+      u.downloadCounts[trackId] = (u.downloadCounts[trackId] ?? 0) + 1;
+      _tracks[trackId] = t.copyWith(downloadCount: t.downloadCount + 1);
     } else {
       u.downloadedTrackIds.remove(trackId);
     }
@@ -1447,6 +1517,7 @@ class _UserState {
   bool normalizeVolume;
   final Set<String> likedTrackIds;
   final Set<String> downloadedTrackIds;
+  final Map<String, int> downloadCounts = <String, int>{};
   final Set<String> followedArtistIds;
 }
 

@@ -4,25 +4,36 @@ import '../models/dream_models.dart';
 import '../services/dream_api_client.dart';
 import '../services/dream_audio_player.dart';
 import '../services/dream_file_downloader.dart';
+import '../services/dream_session_storage.dart';
 
 class DreamAppController extends ChangeNotifier {
   DreamAppController({
     required this.api,
     DreamAudioPlayer? audioPlayer,
+    DreamSessionStorage? sessionStorage,
     this.autoLoginDemo = false,
-  }) : audioPlayer = audioPlayer ?? RealDreamAudioPlayer() {
+    bool initialDarkMode = false,
+  })  : audioPlayer = audioPlayer ?? RealDreamAudioPlayer(),
+        sessionStorage = sessionStorage ?? PrefsDreamSessionStorage(),
+        isDarkMode = initialDarkMode {
     _bindAudioStreams();
   }
 
   final DreamApiClient api;
   final DreamAudioPlayer audioPlayer;
+  final DreamSessionStorage sessionStorage;
   final bool autoLoginDemo;
 
+  @visibleForTesting
+  Duration? sleepTimerDurationOverride;
+
+  bool isDarkMode;
   int currentTabIndex = 0;
   bool isLoading = false;
   bool isConnected = false;
   bool isUploading = false;
   bool _isRefreshing = false;
+  bool _hasLoadedSecondary = false;
   final List<int> tabRefreshEpochs = [0, 0, 0, 0, 0];
   String? errorMessage;
 
@@ -58,12 +69,68 @@ class DreamAppController extends ChangeNotifier {
   String? jamendoMessage;
   String selectedGlobalTag = 'all';
   List<DreamTrack> globalTracks = const [];
+  List<DreamTrack> _localRecentTracks = [];
+
+  List<DreamTrack> get recentlyPlayedTracks {
+    final seen = <String>{};
+    final out = <DreamTrack>[];
+    for (final t in [..._localRecentTracks, ...(discoverData?.recentlyPlayed ?? const <DreamTrack>[])]) {
+      if (seen.add(t.id)) {
+        out.add(t);
+        if (out.length >= 12) break;
+      }
+    }
+    return out;
+  }
+
+  List<DreamTrack> get recommendedForUserTracks {
+    final seen = <String>{};
+    final out = <DreamTrack>[];
+    for (final t in discoverData?.recommendedTracks ?? const <DreamTrack>[]) {
+      if (seen.add(t.id)) out.add(t);
+    }
+    if (out.length < 6 && globalTracks.isNotEmpty) {
+      for (final t in globalTracks) {
+        if (seen.add(t.id)) {
+          out.add(t);
+          if (out.length >= 10) break;
+        }
+      }
+    }
+    return out;
+  }
+
+  List<DreamTrack> get topDownloadedUserTracks {
+    final serverTop = discoverData?.topDownloadedTracks ?? const <DreamTrack>[];
+    if (serverTop.isNotEmpty) return serverTop;
+    return libraryData?.downloadedTracks ?? const <DreamTrack>[];
+  }
+
+  List<DreamTrack> get heroCollageTracks {
+    final seen = <String>{};
+    final out = <DreamTrack>[];
+    final sources = [
+      ...recentlyPlayedTracks,
+      ...recommendedForUserTracks,
+      ...(discoverData?.featuredTracks ?? const <DreamTrack>[]),
+      ...globalTracks,
+    ];
+    for (final t in sources) {
+      if (seen.add(t.id)) {
+        out.add(t);
+        if (out.length >= 12) break;
+      }
+    }
+    return out;
+  }
 
   // Real Audio Player state
   DreamTrack? currentTrack;
   List<DreamTrack> queue = const [];
   bool isPlaying = false;
-  int positionMs = 0;
+  final ValueNotifier<int> positionMsNotifier = ValueNotifier<int>(0);
+  int get positionMs => positionMsNotifier.value;
+  set positionMs(int value) => positionMsNotifier.value = value;
   int? realDurationMs;
   String? currentStreamUrl;
   String grantedQuality = 'high';
@@ -73,6 +140,8 @@ class DreamAppController extends ChangeNotifier {
   StreamSubscription<Duration?>? _durSub;
   StreamSubscription<bool>? _playingSub;
   Timer? _roomPollTimer;
+  Timer? _sleepTimer;
+  DateTime? sleepTimerEndsAt;
   int _playRequestSeq = 0;
   bool _isDisposed = false;
 
@@ -81,8 +150,7 @@ class DreamAppController extends ChangeNotifier {
   void _bindAudioStreams() {
     _posSub = audioPlayer.positionStream.listen((pos) {
       if (_isDisposed) return;
-      positionMs = pos.inMilliseconds;
-      notifyListeners();
+      positionMsNotifier.value = pos.inMilliseconds;
     });
     _durSub = audioPlayer.durationStream.listen((dur) {
       if (_isDisposed || dur == null) return;
@@ -115,7 +183,79 @@ class DreamAppController extends ChangeNotifier {
     });
   }
 
+  Future<void> setDarkMode(bool dark) async {
+    if (isDarkMode == dark) return;
+    isDarkMode = dark;
+    notifyListeners();
+    await sessionStorage.saveDarkMode(dark);
+  }
+
+  Future<void> toggleDarkMode() => setDarkMode(!isDarkMode);
+
+  Future<void> setServerBaseUrl(String nextUrl) async {
+    api.setBaseUrl(nextUrl);
+    notifyListeners();
+    await sessionStorage.saveBaseUrl(api.baseUrl);
+  }
+
   Future<void> initialize() async {
+    final savedDark = await sessionStorage.readDarkMode();
+    if (savedDark != null && savedDark != isDarkMode) {
+      isDarkMode = savedDark;
+      if (!_isDisposed) notifyListeners();
+    }
+
+    final savedUrl = await sessionStorage.readBaseUrl();
+    if (savedUrl != null && savedUrl.trim().isNotEmpty) {
+      api.setBaseUrl(savedUrl);
+    }
+
+    final tokens = await sessionStorage.readTokens();
+    final hasStoredToken =
+        tokens.accessToken != null && tokens.accessToken!.isNotEmpty;
+    if (hasStoredToken) {
+      api.accessToken = tokens.accessToken;
+      api.refreshToken = tokens.refreshToken;
+      isLoading = true;
+      if (!_isDisposed) notifyListeners();
+      try {
+        DreamUser restored;
+        try {
+          restored = await api.getProfile();
+        } on DreamApiException catch (e) {
+          if (e.statusCode == 401 &&
+              api.refreshToken != null &&
+              api.refreshToken!.isNotEmpty) {
+            restored = await api.refreshSession();
+            await sessionStorage.saveTokens(
+              accessToken: api.accessToken,
+              refreshToken: api.refreshToken,
+            );
+          } else {
+            rethrow;
+          }
+        }
+        user = restored;
+        isConnected = true;
+        await _loadAuthenticatedWorkspace();
+        if (restored.sleepTimerMinutes > 0) {
+          _startOrCancelSleepTimer(restored.sleepTimerMinutes);
+        }
+        return;
+      } on DreamApiException catch (e) {
+        if (e.statusCode == 401 || e.statusCode == 404) {
+          api.accessToken = null;
+          api.refreshToken = null;
+          await sessionStorage.clearTokens();
+        }
+      } catch (_) {
+        // Network unreachable: stay on AuthScreen without wiping valid tokens.
+      } finally {
+        isLoading = false;
+        if (!_isDisposed) notifyListeners();
+      }
+    }
+
     if (!autoLoginDemo) {
       return;
     }
@@ -129,7 +269,15 @@ class DreamAppController extends ChangeNotifier {
     try {
       user = await api.login(email: email, password: password);
       isConnected = true;
+      await sessionStorage.saveBaseUrl(api.baseUrl);
+      await sessionStorage.saveTokens(
+        accessToken: api.accessToken,
+        refreshToken: api.refreshToken,
+      );
       await _loadAuthenticatedWorkspace();
+      if (user != null && user!.sleepTimerMinutes > 0) {
+        _startOrCancelSleepTimer(user!.sleepTimerMinutes);
+      }
     } catch (e) {
       isConnected = false;
       errorMessage = e is DreamApiException ? e.message : e.toString();
@@ -157,6 +305,11 @@ class DreamAppController extends ChangeNotifier {
         handle: handle,
       );
       isConnected = true;
+      await sessionStorage.saveBaseUrl(api.baseUrl);
+      await sessionStorage.saveTokens(
+        accessToken: api.accessToken,
+        refreshToken: api.refreshToken,
+      );
       await _loadAuthenticatedWorkspace();
     } catch (e) {
       isConnected = false;
@@ -171,6 +324,9 @@ class DreamAppController extends ChangeNotifier {
   Future<void> _resetLocalUserSession() async {
     _roomPollTimer?.cancel();
     _roomPollTimer = null;
+    _cancelSleepTimerCountdown();
+    _hasLoadedSecondary = false;
+    await sessionStorage.clearTokens();
     await audioPlayer.stop();
     user = null;
     currentTrack = null;
@@ -194,6 +350,7 @@ class DreamAppController extends ChangeNotifier {
     globalSearchTracks = const [];
     searchPlaylists = const [];
     globalTracks = const [];
+    _localRecentTracks = [];
     isJamendoConfigured = false;
     jamendoMessage = null;
     activeQrOrder = null;
@@ -221,17 +378,6 @@ class DreamAppController extends ChangeNotifier {
     recentSearches = results[2] as List<DreamSearchHistory>;
     libraryData = results[3] as DreamLibraryData;
     myUploadedTracks = results[4] as List<DreamTrack>;
-    try {
-      availableRooms = await api.listRooms();
-    } catch (_) {
-      availableRooms = const [];
-    }
-    try {
-      final global = await api.getGlobalCatalog(tag: selectedGlobalTag);
-      isJamendoConfigured = global.configured;
-      globalTracks = global.items;
-      jamendoMessage = global.message;
-    } catch (_) {}
 
     final tracks = discoverData?.featuredTracks ?? const [];
     if (tracks.isNotEmpty) {
@@ -247,6 +393,27 @@ class DreamAppController extends ChangeNotifier {
         }
       }
     }
+
+    if (!_hasLoadedSecondary) {
+      _hasLoadedSecondary = true;
+      unawaited(_loadSecondaryWorkspace());
+    }
+  }
+
+  Future<void> _loadSecondaryWorkspace() async {
+    if (!isConnected || user == null || _isDisposed) return;
+    try {
+      availableRooms = await api.listRooms();
+    } catch (_) {
+      availableRooms = const [];
+    }
+    try {
+      final global = await api.getGlobalCatalog(tag: selectedGlobalTag);
+      isJamendoConfigured = global.configured;
+      globalTracks = global.items;
+      jamendoMessage = global.message;
+    } catch (_) {}
+    if (!_isDisposed) notifyListeners();
   }
 
   Future<void> refreshAll() async {
@@ -317,6 +484,10 @@ class DreamAppController extends ChangeNotifier {
       isSyncingWithRoom = false;
     }
     currentTrack = track;
+    _localRecentTracks = [
+      track,
+      ..._localRecentTracks.where((t) => t.id != track.id),
+    ].take(12).toList();
     if (newQueue != null && newQueue.isNotEmpty) {
       queue = newQueue;
     } else if (!queue.any((t) => t.id == track.id)) {
@@ -326,6 +497,12 @@ class DreamAppController extends ChangeNotifier {
     isPlaying = true;
     notifyListeners();
 
+    if (isConnected && track.externalStreamUrl.isEmpty) {
+      unawaited(
+        api.recordPlayEvent(track.id, playedMs: 12000, source: 'discover').then((_) {}, onError: (_) {}),
+      );
+    }
+
     if (isConnected) {
       try {
         if (track.externalStreamUrl.isNotEmpty) {
@@ -333,7 +510,14 @@ class DreamAppController extends ChangeNotifier {
           grantedQuality = 'MP3 • Jamendo CC';
           currentLyrics = const [];
           if (seq != _playRequestSeq || _isDisposed) return;
-          await audioPlayer.setUrlAndPlay(track.externalStreamUrl);
+          await audioPlayer.setUrlAndPlay(
+            track.externalStreamUrl,
+            trackId: track.id,
+            title: track.title,
+            artist: track.artistName,
+            album: track.albumTitle,
+            artUri: track.coverUrl,
+          );
         } else {
           final stream = await api.getTrackStream(
             track.id,
@@ -345,12 +529,28 @@ class DreamAppController extends ChangeNotifier {
           currentLyrics = await api.getTrackLyrics(track.id);
           if (seq != _playRequestSeq || _isDisposed) return;
           if (stream.streamUrl.isNotEmpty) {
-            await audioPlayer.setUrlAndPlay(stream.streamUrl);
+            await audioPlayer.setUrlAndPlay(
+              stream.streamUrl,
+              trackId: track.id,
+              title: track.title,
+              artist: track.artistName,
+              album: track.albumTitle,
+              artUri: track.coverUrl,
+            );
           }
         }
       } catch (_) {}
     }
     if (!_isDisposed && seq == _playRequestSeq) notifyListeners();
+  }
+
+  Future<List<DreamTrack>> fetchTracksForGenre(DreamGenre genre) async {
+    if (!isConnected) return const [];
+    try {
+      return await api.getGenreTracks(genre.slug);
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<void> playPlaylistById(String playlistId) async {
@@ -385,7 +585,6 @@ class DreamAppController extends ChangeNotifier {
   Future<void> seekTo(int ms) async {
     final maxMs = realDurationMs ?? currentTrack?.durationMs ?? 180000;
     positionMs = ms.clamp(0, maxMs);
-    notifyListeners();
     await audioPlayer.seek(Duration(milliseconds: positionMs));
   }
 
@@ -746,11 +945,38 @@ class DreamAppController extends ChangeNotifier {
     }
   }
 
+  void _cancelSleepTimerCountdown() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    sleepTimerEndsAt = null;
+  }
+
+  void _startOrCancelSleepTimer(int minutes) {
+    _cancelSleepTimerCountdown();
+    if (minutes <= 0) return;
+    final duration = sleepTimerDurationOverride ?? Duration(minutes: minutes);
+    sleepTimerEndsAt = DateTime.now().add(duration);
+    _sleepTimer = Timer(duration, () async {
+      _sleepTimer = null;
+      sleepTimerEndsAt = null;
+      if (_isDisposed) return;
+      isPlaying = false;
+      await audioPlayer.pause();
+      if (isConnected) {
+        try {
+          user = await api.updateSettings(sleepTimerMinutes: 0);
+        } catch (_) {}
+      }
+      if (!_isDisposed) notifyListeners();
+    });
+  }
+
   Future<void> updateSleepTimer(int minutes) async {
+    _startOrCancelSleepTimer(minutes);
     if (isConnected) {
       user = await api.updateSettings(sleepTimerMinutes: minutes);
-      notifyListeners();
     }
+    if (!_isDisposed) notifyListeners();
   }
 
   Future<void> updateProfileName(
@@ -1068,9 +1294,11 @@ class DreamAppController extends ChangeNotifier {
     if (_isDisposed) return;
     _isDisposed = true;
     _stopRoomPolling();
+    _cancelSleepTimerCountdown();
     _posSub?.cancel();
     _durSub?.cancel();
     _playingSub?.cancel();
+    positionMsNotifier.dispose();
     audioPlayer.dispose();
     super.dispose();
   }

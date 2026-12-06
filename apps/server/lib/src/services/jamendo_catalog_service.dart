@@ -2,22 +2,45 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/music_models.dart';
 
+class _JamendoCacheEntry {
+  const _JamendoCacheEntry({
+    required this.tracks,
+    required this.expiresAt,
+  });
+
+  final List<TrackItem> tracks;
+  final DateTime expiresAt;
+}
+
 /// Fetches Creative Commons full-length tracks from Jamendo API v3.0.
 class JamendoCatalogService {
   JamendoCatalogService({
     String? initialClientId,
     http.Client? httpClient,
+    Duration cacheTtl = const Duration(minutes: 5),
+    DateTime Function()? clock,
   })  : _clientId = (initialClientId ?? '').trim(),
-        _client = httpClient ?? http.Client();
+        _client = httpClient ?? http.Client(),
+        _cacheTtl = cacheTtl,
+        _clock = clock ?? DateTime.now;
 
   String _clientId;
   final http.Client _client;
+  final Duration _cacheTtl;
+  final DateTime Function() _clock;
+  final Map<String, _JamendoCacheEntry> _cache = <String, _JamendoCacheEntry>{};
+
+  static const int _maxCacheEntries = 50;
 
   bool get isConfigured => _clientId.isNotEmpty;
   String get clientId => _clientId;
 
   void setClientId(String nextClientId) {
-    _clientId = nextClientId.trim();
+    final trimmed = nextClientId.trim();
+    if (_clientId != trimmed) {
+      _clientId = trimmed;
+      _cache.clear();
+    }
   }
 
   Future<({List<TrackItem> tracks, String? errorMessage})> fetchTracks({
@@ -35,19 +58,27 @@ class JamendoCatalogService {
       );
     }
 
+    final safeLimit = limit.clamp(1, 50);
+    final cleanQuery = query.trim();
+    final cleanTag = tag.trim().toLowerCase();
+    final cacheKey = '$activeId|$cleanQuery|$cleanTag|$safeLimit';
+    final now = _clock();
+    final cached = _cache[cacheKey];
+    if (cached != null && now.isBefore(cached.expiresAt)) {
+      return (tracks: cached.tracks, errorMessage: null);
+    }
+
     final params = <String, String>{
       'client_id': activeId,
       'format': 'json',
-      'limit': '${limit.clamp(1, 50)}',
+      'limit': '$safeLimit',
       'audioformat': 'mp32',
       'imagesize': '300',
       'order': 'popularity_total',
     };
-    final cleanQuery = query.trim();
     if (cleanQuery.isNotEmpty) {
       params['search'] = cleanQuery;
     }
-    final cleanTag = tag.trim().toLowerCase();
     if (cleanTag.isNotEmpty && cleanTag != 'all') {
       params['tags'] = cleanTag;
     }
@@ -112,6 +143,14 @@ class JamendoCatalogService {
         })
         .where((t) => t.externalStreamUrl.isNotEmpty)
         .toList();
+
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[cacheKey] = _JamendoCacheEntry(
+      tracks: items,
+      expiresAt: now.add(_cacheTtl),
+    );
 
     return (tracks: items, errorMessage: null);
   }

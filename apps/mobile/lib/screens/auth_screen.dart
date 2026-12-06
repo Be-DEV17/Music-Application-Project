@@ -72,19 +72,20 @@ class _AuthScreenState extends State<AuthScreen> {
       builder: (_) => _ServerUrlDialog(initialUrl: widget.controller.api.baseUrl),
     );
     if (nextUrl != null && nextUrl.trim().isNotEmpty) {
-      setState(() {
-        widget.controller.api.setBaseUrl(nextUrl);
-        _localError = null;
-      });
+      await widget.controller.setServerBaseUrl(nextUrl);
+      if (mounted) {
+        setState(() => _localError = null);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final busy = widget.controller.isLoading;
+    final p = context.dream;
 
     return Scaffold(
-      backgroundColor: DreamColors.background,
+      backgroundColor: p.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -94,34 +95,47 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: DreamColors.lime,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      'DREAM MUSIC 2026',
-                      style: TextStyle(
-                        color: DreamColors.ink,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: DreamColors.lime,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'DREAM MUSIC 2026',
+                          style: TextStyle(
+                            color: DreamColors.ink,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
+                      IconButton(
+                        tooltip: p.isDark ? 'Chuyển giao diện Sáng' : 'Chuyển giao diện Tối',
+                        onPressed: widget.controller.toggleDarkMode,
+                        icon: Icon(
+                          p.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                          color: p.ink,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 14),
-                  const Text(
+                  Text(
                     'Dream',
                     style: TextStyle(
                       fontSize: 38,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -1.2,
-                      color: DreamColors.ink,
+                      color: p.ink,
                     ),
                   ),
-                  const Text(
+                  Text(
                     'Kho nhạc cá nhân của riêng bạn.',
-                    style: TextStyle(fontSize: 14.5, color: DreamColors.muted),
+                    style: TextStyle(fontSize: 14.5, color: p.muted),
                   ),
                   const SizedBox(height: 24),
                   Row(
@@ -186,16 +200,19 @@ class _AuthScreenState extends State<AuthScreen> {
                       key: const Key('auth_submit_btn'),
                       onPressed: busy ? null : _submit,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: DreamColors.ink,
-                        foregroundColor: Colors.white,
+                        backgroundColor: p.chipSelectedBg,
+                        foregroundColor: p.chipSelectedFg,
                         shape: const StadiumBorder(),
                         elevation: 0,
                       ),
                       child: busy
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 20,
                               height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: p.chipSelectedFg,
+                              ),
                             )
                           : Text(
                               _isRegisterMode ? 'Tạo tài khoản' : 'Đăng nhập',
@@ -211,8 +228,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       key: const Key('auth_demo_login_btn'),
                       onPressed: busy ? null : _loginDemo,
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: DreamColors.ink,
-                        side: const BorderSide(color: DreamColors.border),
+                        foregroundColor: p.ink,
+                        side: BorderSide(color: p.border),
                         shape: const StadiumBorder(),
                       ),
                       child: const Text(
@@ -226,10 +243,10 @@ class _AuthScreenState extends State<AuthScreen> {
                     child: TextButton.icon(
                       key: const Key('server_url_btn'),
                       onPressed: busy ? null : _showServerUrlDialog,
-                      icon: const Icon(Icons.dns_outlined, size: 16, color: DreamColors.muted),
+                      icon: Icon(Icons.dns_outlined, size: 16, color: p.muted),
                       label: Text(
                         'Server: ${widget.controller.api.baseUrl}',
-                        style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                        style: TextStyle(fontSize: 12, color: p.muted),
                       ),
                     ),
                   ),
@@ -328,6 +345,7 @@ class _TabButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
@@ -335,14 +353,14 @@ class _TabButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? DreamColors.lime : DreamColors.surfaceSoft,
+            color: active ? DreamColors.lime : p.surfaceSoft,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w800,
-              color: DreamColors.ink,
+              color: active ? DreamColors.ink : p.ink,
             ),
           ),
         ),
@@ -367,21 +385,25 @@ class _AuthField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return TextField(
       controller: controller,
       obscureText: obscure,
+      style: TextStyle(color: p.ink),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
+        labelStyle: TextStyle(color: p.muted),
+        hintStyle: TextStyle(color: p.muted.withValues(alpha: 0.7)),
         filled: true,
-        fillColor: DreamColors.surface,
+        fillColor: p.surface,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: DreamColors.border),
+          borderSide: BorderSide(color: p.border),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: DreamColors.border),
+          borderSide: BorderSide(color: p.border),
         ),
       ),
     );

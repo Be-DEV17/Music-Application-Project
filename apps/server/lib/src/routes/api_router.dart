@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:mime/mime.dart';
@@ -504,11 +503,12 @@ class ApiRouter {
 
   Future<Response> _getDiscover(Request req) async {
     final mood = req.url.queryParameters['mood'] ?? 'for_you';
+    final userId = _effectiveUserId(req);
     final payload = await _repo.getDiscover(
-      userId: _effectiveUserId(req),
+      userId: userId,
       moodSlug: mood,
     );
-    return _ok(payload.toJson());
+    return _ok(payload.toJson(viewerUserId: userId));
   }
 
   Future<Response> _getDiscoverMoods(Request req) async {
@@ -670,52 +670,76 @@ class ApiRouter {
 
     final fields = <String, String>{};
     String? originalFilename;
-    String? partContentType;
-    final fileBytesBuilder = BytesBuilder(copy: false);
+    SavedAudioFile? savedFile;
+    String? pendingTrackId;
+    Response? uploadError;
     var hasFilePart = false;
 
     final parts = MimeMultipartTransformer(boundary).bind(req.read());
     await for (final part in parts) {
+      if (uploadError != null) {
+        await part.drain<void>();
+        continue;
+      }
       final disposition = part.headers['content-disposition'] ?? '';
       final nameMatch = RegExp(r'name="([^"]+)"').firstMatch(disposition);
       final fieldName = nameMatch?.group(1) ?? '';
       final filenameMatch = RegExp(r'filename="([^"]*)"').firstMatch(disposition);
       final filename = filenameMatch?.group(1);
 
-      if (fieldName == 'file' || (filename != null && filename.isNotEmpty)) {
+      if ((fieldName == 'file' || (filename != null && filename.isNotEmpty)) &&
+          savedFile == null) {
         hasFilePart = true;
         originalFilename = filename ?? 'audio.mp3';
-        partContentType = part.headers['content-type'];
-        await for (final chunk in part) {
-          if (fileBytesBuilder.length + chunk.length > maxBytes) {
-            return _error(
-              413,
-              'FILE_TOO_LARGE',
-              'Dung lượng file vượt quá giới hạn (${maxBytes ~/ (1024 * 1024)} MB).',
-            );
-          }
-          fileBytesBuilder.add(chunk);
+        final partContentType = part.headers['content-type'];
+        final format = LocalAudioFileStorage.detectFormat(
+          filename: originalFilename,
+          headerMimeType: partContentType,
+        );
+        if (format == null) {
+          await part.drain<void>();
+          uploadError = _error(
+            400,
+            'UNSUPPORTED_FORMAT',
+            'Định dạng không hỗ trợ. Chỉ hỗ trợ .mp3, .wav, .m4a, .aac, .flac, .ogg.',
+          );
+          continue;
+        }
+        pendingTrackId = 'trk_${DateTime.now().microsecondsSinceEpoch}_${++_trackSeq}';
+        try {
+          savedFile = await _storage.saveAudioStream(
+            userId: userId,
+            trackId: pendingTrackId,
+            extension: format.extension,
+            mimeType: format.mimeType,
+            stream: part,
+            maxBytes: maxBytes,
+          );
+        } on AudioFileTooLargeException {
+          await part.drain<void>();
+          uploadError = _error(
+            413,
+            'FILE_TOO_LARGE',
+            'Dung lượng file vượt quá giới hạn (${maxBytes ~/ (1024 * 1024)} MB).',
+          );
+          continue;
         }
       } else if (fieldName.isNotEmpty) {
         fields[fieldName] = await utf8.decodeStream(part);
+      } else {
+        await part.drain<void>();
       }
     }
 
-    final fileBytes = fileBytesBuilder.takeBytes();
-    if (!hasFilePart || fileBytes.isEmpty) {
-      return _error(400, 'EMPTY_FILE', 'Vui lòng chọn file âm thanh hợp lệ.');
+    if (uploadError != null) {
+      return uploadError;
     }
 
-    final format = LocalAudioFileStorage.detectFormat(
-      filename: originalFilename ?? '',
-      headerMimeType: partContentType,
-    );
-    if (format == null) {
-      return _error(
-        400,
-        'UNSUPPORTED_FORMAT',
-        'Định dạng không hỗ trợ. Chỉ hỗ trợ .mp3, .wav, .m4a, .aac, .flac, .ogg.',
-      );
+    if (!hasFilePart || savedFile == null || pendingTrackId == null || savedFile.sizeBytes == 0) {
+      if (savedFile != null) {
+        await _storage.deleteFile(savedFile.relativePath);
+      }
+      return _error(400, 'EMPTY_FILE', 'Vui lòng chọn file âm thanh hợp lệ.');
     }
 
     final rawName = (originalFilename ?? 'Bai hat moi').replaceAll(RegExp(r'\.[^.]+$'), '');
@@ -741,32 +765,31 @@ class ApiRouter {
         .where((e) => e.isNotEmpty)
         .toList();
 
-    final trackId = 'trk_${DateTime.now().microsecondsSinceEpoch}_${++_trackSeq}';
-    final saved = await _storage.saveAudioBytes(
-      userId: userId,
-      trackId: trackId,
-      extension: format.extension,
-      mimeType: format.mimeType,
-      bytes: fileBytes,
-    );
+    final saved = savedFile;
+    final trackId = pendingTrackId;
+    final extFallback = saved.relativePath.split('.').last;
+    try {
+      final track = await _repo.createUploadedTrack(
+        trackId: trackId,
+        ownerUserId: userId,
+        title: title,
+        artistName: artistName,
+        albumTitle: albumTitle,
+        durationMs: durationMs,
+        filePath: saved.relativePath,
+        originalFilename: originalFilename ?? '$trackId.$extFallback',
+        mimeType: saved.mimeType,
+        fileSizeBytes: saved.sizeBytes,
+        visibility: visibility,
+        genreSlug: genreSlug,
+        moodTags: moodTags.isEmpty ? const ['for_you'] : moodTags,
+      );
 
-    final track = await _repo.createUploadedTrack(
-      trackId: trackId,
-      ownerUserId: userId,
-      title: title,
-      artistName: artistName,
-      albumTitle: albumTitle,
-      durationMs: durationMs,
-      filePath: saved.relativePath,
-      originalFilename: originalFilename ?? '$trackId.${format.extension}',
-      mimeType: saved.mimeType,
-      fileSizeBytes: saved.sizeBytes,
-      visibility: visibility,
-      genreSlug: genreSlug,
-      moodTags: moodTags.isEmpty ? const ['for_you'] : moodTags,
-    );
-
-    return _ok(track.toJson(viewerUserId: userId), statusCode: 201);
+      return _ok(track.toJson(viewerUserId: userId), statusCode: 201);
+    } catch (e) {
+      await _storage.deleteFile(saved.relativePath);
+      rethrow;
+    }
   }
 
   Future<Response> _getMyTracks(Request req) async {

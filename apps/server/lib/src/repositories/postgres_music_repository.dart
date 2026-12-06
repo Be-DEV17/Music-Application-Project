@@ -75,6 +75,12 @@ class PostgresMusicRepository implements MusicRepository {
     await _pool.execute(
       'ALTER TABLE tracks ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()',
     );
+    await _pool.execute(
+      'ALTER TABLE tracks ADD COLUMN IF NOT EXISTS download_count INT NOT NULL DEFAULT 0',
+    );
+    await _pool.execute(
+      'ALTER TABLE user_downloads ADD COLUMN IF NOT EXISTS download_count INT NOT NULL DEFAULT 1',
+    );
     await _pool.execute('''
       CREATE TABLE IF NOT EXISTS notifications (
         id TEXT PRIMARY KEY,
@@ -620,11 +626,103 @@ class PostgresMusicRepository implements MusicRepository {
             moodFilter: moodSlug,
           );
 
+    if (userId.isEmpty) {
+      return DiscoverPayload(
+        moods: moods,
+        heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
+        tasteMatches: tasteMatches,
+        featuredTracks: tracks,
+      );
+    }
+
+    final visibleTracks = await _queryTracks(
+      viewerUserId: userId,
+      moodFilter: moodSlug,
+    );
+    final visibleById = {for (final t in visibleTracks) t.id: t};
+
+    // 1. Recently played for this user
+    final recentRows = await _pool.execute(
+      Sql.named('''
+        SELECT track_id, MAX(played_at) AS last_played
+        FROM listening_history
+        WHERE user_id = @userId
+        GROUP BY track_id
+        ORDER BY last_played DESC
+        LIMIT 12
+      '''),
+      parameters: {'userId': userId},
+    );
+    final allVisibleById = visibleById.isNotEmpty && moodSlug == 'for_you'
+        ? visibleById
+        : {
+            for (final t in await _queryTracks(viewerUserId: userId)) t.id: t,
+          };
+    final recentlyPlayed = <TrackItem>[];
+    for (final r in recentRows) {
+      final tid = r.toColumnMap()['track_id'] as String;
+      final item = allVisibleById[tid];
+      if (item != null) recentlyPlayed.add(item);
+    }
+
+    // 2. Per-user download counts + preference signals for recommendations
+    final dlRows = await _pool.execute(
+      Sql.named('SELECT track_id, download_count FROM user_downloads WHERE user_id = @userId'),
+      parameters: {'userId': userId},
+    );
+    final userDownloadCounts = <String, int>{};
+    for (final r in dlRows) {
+      final m = r.toColumnMap();
+      userDownloadCounts[m['track_id'] as String] =
+          (m['download_count'] as num? ?? 1).toInt();
+    }
+
+    final genreWeights = <String, int>{};
+    final artistWeights = <String, int>{};
+    for (final t in allVisibleById.values) {
+      if (t.isLiked) {
+        genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 5;
+        artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 4;
+      }
+      if (t.isDownloaded) {
+        genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 4;
+        artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 3;
+      }
+    }
+    for (final t in recentlyPlayed) {
+      genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 2;
+      artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 2;
+    }
+
+    final recommendedTracks = [...visibleTracks]
+      ..sort((a, b) {
+        int score(TrackItem t) =>
+            (genreWeights[t.genreSlug] ?? 0) +
+            (artistWeights[t.artistName] ?? 0) +
+            (t.isLiked ? 3 : 0) +
+            (t.isDownloaded ? 2 : 0) +
+            t.downloadCount +
+            t.playCount;
+        return score(b).compareTo(score(a));
+      });
+
+    final topDownloadedTracks = allVisibleById.values
+        .where((t) => (userDownloadCounts[t.id] ?? 0) > 0 || t.downloadCount > 0)
+        .toList()
+      ..sort((a, b) {
+        final aScore = (userDownloadCounts[a.id] ?? 0) * 10 + a.downloadCount;
+        final bScore = (userDownloadCounts[b.id] ?? 0) * 10 + b.downloadCount;
+        return bScore.compareTo(aScore);
+      });
+
     return DiscoverPayload(
       moods: moods,
       heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
       tasteMatches: tasteMatches,
       featuredTracks: tracks,
+      recentlyPlayed: recentlyPlayed,
+      recommendedTracks: recommendedTracks.take(12).toList(),
+      topDownloadedTracks: topDownloadedTracks.take(12).toList(),
     );
   }
 
@@ -1357,15 +1455,21 @@ class PostgresMusicRepository implements MusicRepository {
     if (downloaded) {
       await _pool.execute(
         Sql.named('''
-          INSERT INTO user_downloads (user_id, track_id, quality, size_bytes)
-          VALUES (@userId, @trackId, 'high', @sizeBytes)
-          ON CONFLICT DO NOTHING
+          INSERT INTO user_downloads (user_id, track_id, quality, size_bytes, download_count, downloaded_at)
+          VALUES (@userId, @trackId, 'high', @sizeBytes, 1, NOW())
+          ON CONFLICT (user_id, track_id) DO UPDATE
+          SET download_count = user_downloads.download_count + 1,
+              downloaded_at = NOW()
         '''),
         parameters: {
           'userId': userId,
           'trackId': trackId,
           'sizeBytes': track.fileSizeBytes,
         },
+      );
+      await _pool.execute(
+        Sql.named('UPDATE tracks SET download_count = download_count + 1 WHERE id = @trackId'),
+        parameters: {'trackId': trackId},
       );
     } else {
       await _pool.execute(
@@ -1617,7 +1721,7 @@ class PostgresMusicRepository implements MusicRepository {
         SELECT t.id, COALESCE(t.owner_user_id, '') AS owner_user_id,
                t.title, t.duration_ms, t.audio_path, t.original_filename,
                t.mime_type, t.file_size_bytes, t.visibility, t.created_at,
-               t.cover_url, t.lyrics_synced, t.play_count, t.mood_tags, t.genre_slug,
+               t.cover_url, t.lyrics_synced, t.play_count, COALESCE(t.download_count, 0) AS download_count, t.mood_tags, t.genre_slug,
                COALESCE(t.album_id, '') AS album_id,
                COALESCE(a.id, 'art_user') AS artist_id,
                COALESCE(a.name, t.artist_name) AS artist_name,
@@ -1678,6 +1782,7 @@ class PostgresMusicRepository implements MusicRepository {
         genreSlug: m['genre_slug'] as String,
         moodTags: (m['mood_tags'] as List?)?.cast<String>() ?? const ['for_you'],
         playCount: (m['play_count'] as num).toInt(),
+        downloadCount: (m['download_count'] as num? ?? 0).toInt(),
         isLiked: m['is_liked'] as bool? ?? false,
         isDownloaded: m['is_downloaded'] as bool? ?? false,
         lyrics: _parseLyrics(m['lyrics_synced']),

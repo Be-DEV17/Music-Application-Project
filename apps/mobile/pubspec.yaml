@@ -32,8 +32,10 @@ dependencies:
     sdk: flutter
   http: ^1.2.2
   just_audio: ^0.9.46
+  just_audio_background: ^0.0.1-beta.15
   audio_session: ^0.1.25
   file_picker: ^10.3.3
+  shared_preferences: ^2.3.4
   web: ^1.1.0
   material_ui: ^1.1.0
 

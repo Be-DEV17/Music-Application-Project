@@ -690,4 +690,136 @@ void main() {
       'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
     );
   });
+
+  test('JamendoCatalogService caches successful results within TTL and resets on clientId change', () async {
+    var networkCalls = 0;
+    var now = DateTime.utc(2026, 12, 6, 12, 0, 0);
+    final service = JamendoCatalogService(
+      initialClientId: 'id_one',
+      cacheTtl: const Duration(minutes: 5),
+      clock: () => now,
+      httpClient: MockClient((request) async {
+        networkCalls++;
+        return http.Response(
+          jsonEncode({
+            'headers': {'status': 'success'},
+            'results': [
+              {
+                'id': '101',
+                'name': 'Call #$networkCalls',
+                'artist_id': '1',
+                'artist_name': 'Artist',
+                'album_id': '1',
+                'album_name': 'Album',
+                'duration': 180,
+                'audio': 'https://cdn.example/101.mp3',
+                'album_image': 'https://cdn.example/101.jpg',
+              }
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    final first = await service.fetchTracks(tag: 'lofi', limit: 10);
+    final second = await service.fetchTracks(tag: 'lofi', limit: 10);
+    expect(networkCalls, 1);
+    expect(first.tracks.first.title, 'Call #1');
+    expect(second.tracks.first.title, 'Call #1');
+
+    // Expire cache TTL
+    now = now.add(const Duration(minutes: 6));
+    final third = await service.fetchTracks(tag: 'lofi', limit: 10);
+    expect(networkCalls, 2);
+    expect(third.tracks.first.title, 'Call #2');
+
+    // Changing Client ID invalidates cache immediately
+    service.setClientId('id_two');
+    final fourth = await service.fetchTracks(tag: 'lofi', limit: 10);
+    expect(networkCalls, 3);
+    expect(fourth.tracks.first.title, 'Call #3');
+  });
+
+  test('LocalAudioFileStorage.saveAudioStream enforces maxBytes and cleans up temp file', () async {
+    await expectLater(
+      storage.saveAudioStream(
+        userId: 'usr_1',
+        trackId: 'trk_over',
+        extension: 'mp3',
+        mimeType: 'audio/mpeg',
+        stream: Stream.fromIterable([
+          Uint8List(600),
+          Uint8List(600),
+        ]),
+        maxBytes: 1000,
+      ),
+      throwsA(isA<AudioFileTooLargeException>()),
+    );
+
+    final userDir = Directory('${tempStorageDir.path}${Platform.pathSeparator}usr_1');
+    if (await userDir.exists()) {
+      expect(await userDir.list().toList(), isEmpty);
+    }
+  });
+
+  test('discover returns per-user recentlyPlayed, preference-based recommendedTracks, and topDownloadedTracks', () async {
+    final userA = await loginSeedUser();
+    final userB = await registerUser('listenerb@dreammusic.app', 'listenerb', 'Listener B');
+
+    final up1 = await uploadAudio(
+      userA.accessToken,
+      filename: 'indie_hit.mp3',
+      bytes: _fakeMp3Bytes(1024),
+      title: 'Bài Indie',
+      visibility: 'public',
+      genreSlug: 'indie-viet',
+    );
+    final trk1 = ((up1['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    final up2 = await uploadAudio(
+      userA.accessToken,
+      filename: 'chill_hit.mp3',
+      bytes: _fakeMp3Bytes(1024),
+      title: 'Bài Chill',
+      visibility: 'public',
+      genreSlug: 'chill-lofi',
+    );
+    final trk2 = ((up2['body'] as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id'] as String;
+
+    // User B likes trk2 (chill-lofi), downloads trk2 twice, and plays trk1 recently
+    await http.put(
+      Uri.parse('$baseUrl/api/v1/library/likes/$trk2'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$trk2/download'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/library/downloads/$trk2/authorize'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/v1/tracks/$trk1/play-events'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'playedMs': 15000, 'source': 'discover'}),
+    );
+
+    final discB = await http.get(
+      Uri.parse('$baseUrl/api/v1/discover?mood=for_you'),
+      headers: {'authorization': 'Bearer ${userB.accessToken}'},
+    );
+    expect(discB.statusCode, 200);
+    final dataB = (jsonDecode(discB.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final recentB = dataB['recentlyPlayed'] as List;
+    final recB = dataB['recommendedTracks'] as List;
+    final topDlB = dataB['topDownloadedTracks'] as List;
+
+    expect(recentB.length, 1);
+    expect((recentB.first as Map<String, dynamic>)['id'], trk1);
+    expect((recB.first as Map<String, dynamic>)['id'], trk2);
+    expect((topDlB.first as Map<String, dynamic>)['id'], trk2);
+    expect((topDlB.first as Map<String, dynamic>)['downloadCount'], greaterThanOrEqualTo(2));
+  });
 }

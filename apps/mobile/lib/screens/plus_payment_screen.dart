@@ -87,23 +87,24 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
       builder: (context, _) {
         final order = widget.controller.activeQrOrder;
         final user = widget.controller.user;
+        final p = context.dream;
 
         return Scaffold(
-          backgroundColor: DreamColors.background,
+          backgroundColor: p.background,
           appBar: AppBar(
-            backgroundColor: DreamColors.background,
+            backgroundColor: p.background,
             elevation: 0,
             leading: IconButton(
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, color: DreamColors.ink, size: 20),
+              icon: Icon(Icons.arrow_back_ios_new_rounded, color: p.ink, size: 20),
               onPressed: () {
                 widget.controller.clearActiveQrOrder();
                 Navigator.of(context).pop();
               },
             ),
-            title: const Text(
+            title: Text(
               'Dream.plus',
               style: TextStyle(
-                color: DreamColors.ink,
+                color: p.ink,
                 fontWeight: FontWeight.w800,
                 fontSize: 19,
               ),
@@ -123,6 +124,7 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
   }
 
   Widget _buildPlanSelectorView(BuildContext context, DreamUser? user) {
+    final p = context.dream;
     final plans = widget.controller.subscriptionPlans
         .where((p) => p.priceVnd > 0)
         .toList();
@@ -178,12 +180,12 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
           ),
         ),
         const SizedBox(height: 22),
-        const Text(
+        Text(
           'Chọn gói thành viên',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: DreamColors.ink,
+            color: p.ink,
           ),
         ),
         const SizedBox(height: 12),
@@ -196,10 +198,10 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: isSelected ? DreamColors.ink : DreamColors.surface,
+                color: isSelected ? p.heroCard : p.surface,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: isSelected ? DreamColors.lime : DreamColors.border,
+                  color: isSelected ? DreamColors.lime : p.border,
                   width: isSelected ? 2 : 1,
                 ),
               ),
@@ -217,7 +219,7 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                           style: TextStyle(
                             fontSize: 16.5,
                             fontWeight: FontWeight.w800,
-                            color: isSelected ? Colors.white : DreamColors.ink,
+                            color: isSelected ? Colors.white : p.ink,
                           ),
                         ),
                       ),
@@ -246,7 +248,7 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                     style: TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.w800,
-                      color: isSelected ? DreamColors.lime : DreamColors.ink,
+                      color: isSelected ? DreamColors.lime : p.ink,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -266,7 +268,7 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                               f,
                               style: TextStyle(
                                 fontSize: 12.5,
-                                color: isSelected ? Colors.white70 : DreamColors.muted,
+                                color: isSelected ? Colors.white70 : p.muted,
                               ),
                             ),
                           ),
@@ -280,9 +282,9 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
           );
         }),
         const SizedBox(height: 10),
-        const Text(
+        Text(
           'Phương thức thanh toán',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: DreamColors.ink),
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.ink),
         ),
         const SizedBox(height: 10),
         Row(
@@ -472,9 +474,9 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
           width: double.infinity,
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: DreamColors.surface,
+            color: context.dream.surface,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: DreamColors.border),
+            border: Border.all(color: context.dream.border),
           ),
           child: Column(
             children: [
@@ -558,6 +560,7 @@ class _MethodChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
@@ -565,13 +568,13 @@ class _MethodChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? DreamColors.ink : DreamColors.surfaceSoft,
+            color: selected ? p.chipSelectedBg : p.surfaceSoft,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Text(
             label,
             style: TextStyle(
-              color: selected ? Colors.white : DreamColors.ink,
+              color: selected ? p.chipSelectedFg : p.ink,
               fontWeight: FontWeight.w700,
               fontSize: 13,
             ),
@@ -595,12 +598,13 @@ class _InfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(fontSize: 13, color: DreamColors.muted)),
+          Text(label, style: TextStyle(fontSize: 13, color: p.muted)),
           const SizedBox(width: 10),
           Expanded(
             child: Row(
@@ -612,10 +616,10 @@ class _InfoRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: DreamColors.ink,
+                      color: p.ink,
                     ),
                   ),
                 ),
@@ -628,7 +632,7 @@ class _InfoRow extends StatelessWidget {
                         SnackBar(content: Text('Đã sao chép: $value')),
                       );
                     },
-                    child: const Icon(Icons.copy_rounded, size: 15, color: DreamColors.muted),
+                    child: Icon(Icons.copy_rounded, size: 15, color: p.muted),
                   ),
                 ],
               ],

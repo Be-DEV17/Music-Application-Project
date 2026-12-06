@@ -90,6 +90,7 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     final tracks = controller.myUploadedTracks;
     final publicCount = tracks.where((t) => t.visibility == 'public').length;
     final privateCount = tracks.length - publicCount;
@@ -99,9 +100,9 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: DreamColors.surface,
+        color: p.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: DreamColors.border),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -114,16 +115,16 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w800,
-                        color: DreamColors.ink,
+                        color: p.ink,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       'Công khai: $publicCount • Riêng tư: $privateCount',
-                      style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                      style: TextStyle(fontSize: 12, color: p.muted),
                     ),
                   ],
                 ),
@@ -139,11 +140,11 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           if (tracks.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
                 'Bạn chưa tải lên bài hát nào. Mỗi tài khoản lưu trữ nhạc riêng biệt.',
-                style: TextStyle(fontSize: 12.5, color: DreamColors.muted),
+                style: TextStyle(fontSize: 12.5, color: p.muted),
               ),
             )
           else
@@ -154,7 +155,7 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
-                    color: DreamColors.surfaceSoft,
+                    color: p.surfaceSoft,
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Row(
@@ -175,10 +176,10 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                               track.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: DreamColors.ink,
+                                color: p.ink,
                               ),
                             ),
                             const SizedBox(height: 2),
@@ -189,7 +190,9 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
-                                color: isPublic ? const Color(0xFF2E6F1E) : DreamColors.muted,
+                                color: isPublic
+                                    ? (p.isDark ? DreamColors.lime : const Color(0xFF2E6F1E))
+                                    : p.muted,
                               ),
                             ),
                           ],
@@ -200,9 +203,9 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                           key: Key('${keyPrefix}_room_enqueue_${track.id}'),
                           tooltip: isPublic ? 'Thêm vào hàng chờ nhóm' : 'Mở Public & thêm vào hàng chờ',
                           onPressed: () => _handleEnqueueInRoom(context, track),
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.playlist_add_rounded,
-                            color: DreamColors.ink,
+                            color: p.ink,
                             size: 22,
                           ),
                         ),
@@ -210,9 +213,9 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                           key: Key('${keyPrefix}_room_play_${track.id}'),
                           tooltip: isPublic ? 'Phát trong nhóm' : 'Mở Public & Phát trong nhóm',
                           onPressed: () => _handleShareInRoom(context, track),
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.play_circle_filled_rounded,
-                            color: DreamColors.ink,
+                            color: p.ink,
                             size: 24,
                           ),
                         ),
@@ -224,10 +227,10 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(
-                            color: isPublic ? DreamColors.lime : Colors.white,
+                            color: isPublic ? DreamColors.lime : p.surface,
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
-                              color: isPublic ? DreamColors.ink : DreamColors.border,
+                              color: isPublic ? DreamColors.ink : p.border,
                             ),
                           ),
                           child: Row(
@@ -236,15 +239,15 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                               Icon(
                                 isPublic ? Icons.public_rounded : Icons.lock_outline_rounded,
                                 size: 14,
-                                color: DreamColors.ink,
+                                color: isPublic ? DreamColors.ink : p.ink,
                               ),
                               const SizedBox(width: 4),
                               Text(
                                 isPublic ? 'Public' : 'Private',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w800,
-                                  color: DreamColors.ink,
+                                  color: isPublic ? DreamColors.ink : p.ink,
                                 ),
                               ),
                             ],

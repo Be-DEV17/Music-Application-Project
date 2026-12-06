@@ -1,5 +1,6 @@
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 
 /// Abstraction around audio playback so real devices play sound via `just_audio`
 /// while widget tests can inject a headless no-op player.
@@ -8,7 +9,14 @@ abstract class DreamAudioPlayer {
   Stream<Duration?> get durationStream;
   Stream<bool> get playingStream;
 
-  Future<void> setUrlAndPlay(String url);
+  Future<void> setUrlAndPlay(
+    String url, {
+    String? trackId,
+    String? title,
+    String? artist,
+    String? album,
+    String? artUri,
+  });
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration position);
@@ -53,13 +61,30 @@ class RealDreamAudioPlayer implements DreamAudioPlayer {
   Stream<bool> get playingStream => _player.playingStream;
 
   @override
-  Future<void> setUrlAndPlay(String url) async {
+  Future<void> setUrlAndPlay(
+    String url, {
+    String? trackId,
+    String? title,
+    String? artist,
+    String? album,
+    String? artUri,
+  }) async {
     final gen = ++_loadGeneration;
     await _ensureAudioSession();
     if (gen != _loadGeneration) return;
     await _player.stop();
     if (gen != _loadGeneration) return;
-    await _player.setAudioSource(AudioSource.uri(Uri.parse(url)));
+    final parsedArt = (artUri != null && artUri.startsWith('http'))
+        ? Uri.tryParse(artUri)
+        : null;
+    final mediaItem = MediaItem(
+      id: (trackId != null && trackId.isNotEmpty) ? trackId : url,
+      title: (title != null && title.isNotEmpty) ? title : 'Dream Music',
+      artist: (artist != null && artist.isNotEmpty) ? artist : 'Nghệ sĩ',
+      album: (album != null && album.isNotEmpty) ? album : 'Dream Music',
+      artUri: parsedArt,
+    );
+    await _player.setAudioSource(AudioSource.uri(Uri.parse(url), tag: mediaItem));
     if (gen != _loadGeneration) return;
     await _player.setVolume(1.0);
     if (gen != _loadGeneration) return;
@@ -93,7 +118,14 @@ class NoopDreamAudioPlayer implements DreamAudioPlayer {
   Stream<bool> get playingStream => const Stream.empty();
 
   @override
-  Future<void> setUrlAndPlay(String url) async {}
+  Future<void> setUrlAndPlay(
+    String url, {
+    String? trackId,
+    String? title,
+    String? artist,
+    String? album,
+    String? artUri,
+  }) async {}
 
   @override
   Future<void> play() async {}

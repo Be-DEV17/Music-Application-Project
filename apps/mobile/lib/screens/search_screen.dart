@@ -73,16 +73,17 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    final p = context.dream;
     final hasQuery = c.searchQuery.trim().isNotEmpty;
 
     return SafeArea(
       bottom: false,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 165),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
+            Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -96,26 +97,26 @@ class _SearchScreenState extends State<SearchScreen> {
                           fontSize: 32,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -1.0,
-                          color: DreamColors.ink,
+                          color: p.ink,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
                         'Tìm giai điệu dành cho bạn.',
-                        style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
+                        style: TextStyle(fontSize: 13.5, color: p.muted),
                       ),
                     ],
                   ),
                 ),
-                SizedBox(width: 10),
+                const SizedBox(width: 10),
                 Padding(
-                  padding: EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 6),
                   child: Text(
                     'Dream',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: DreamColors.ink,
+                      color: p.ink,
                     ),
                   ),
                 ),
@@ -124,35 +125,37 @@ class _SearchScreenState extends State<SearchScreen> {
             const SizedBox(height: 16),
             Container(
               decoration: BoxDecoration(
-                color: DreamColors.surfaceSoft,
+                color: p.surfaceSoft,
                 borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: p.border),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
               child: Row(
                 children: [
-                  const Icon(Icons.search_rounded, color: DreamColors.muted),
+                  Icon(Icons.search_rounded, color: p.muted),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
                       key: const Key('search_input_field'),
                       controller: _textController,
                       onChanged: c.updateSearch,
-                      decoration: const InputDecoration(
+                      style: TextStyle(color: p.ink),
+                      decoration: InputDecoration(
                         hintText: 'Bài hát, nghệ sĩ, playlist...',
-                        hintStyle: TextStyle(color: DreamColors.muted, fontSize: 14),
+                        hintStyle: TextStyle(color: p.muted, fontSize: 14),
                         border: InputBorder.none,
                       ),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.mic_none_rounded, color: DreamColors.ink),
+                    icon: Icon(Icons.mic_none_rounded, color: p.ink),
                     onPressed: _openRecognizeDialog,
                   ),
                   if (hasQuery)
                     IconButton(
                       key: const Key('search_clear_btn'),
                       tooltip: 'Xóa tìm kiếm',
-                      icon: const Icon(Icons.close_rounded, color: DreamColors.muted),
+                      icon: Icon(Icons.close_rounded, color: p.muted),
                       onPressed: () {
                         _textController.clear();
                         c.updateSearch('');
@@ -163,32 +166,32 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
             const SizedBox(height: 20),
             if (hasQuery) ...[
-              const Text(
+              Text(
                 'Kết quả tìm kiếm',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink),
               ),
               const SizedBox(height: 10),
               if (c.searchTracks.isEmpty &&
                   c.searchPlaylists.isEmpty &&
                   c.globalSearchTracks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text('Không tìm thấy kết quả phù hợp.', style: TextStyle(color: DreamColors.muted)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text('Không tìm thấy kết quả phù hợp.', style: TextStyle(color: p.muted)),
                 ),
               ...c.searchTracks.map(
                 (t) => ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: DreamArtwork(seed: t.id, imageUrl: t.coverUrl, width: 48, height: 48, borderRadius: 10),
-                  title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${t.artistName} • Bài hát của bạn', style: const TextStyle(color: DreamColors.muted)),
+                  title: Text(t.title, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
+                  subtitle: Text('${t.artistName} • Bài hát của bạn', style: TextStyle(color: p.muted)),
                   onTap: () => c.playTrack(t),
                 ),
               ),
               if (c.globalSearchTracks.isNotEmpty) ...[
                 const SizedBox(height: 14),
-                const Text(
+                Text(
                   'Kho toàn cầu (Jamendo CC)',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: p.ink),
                 ),
                 const SizedBox(height: 6),
                 ...c.globalSearchTracks.map(
@@ -196,42 +199,42 @@ class _SearchScreenState extends State<SearchScreen> {
                     key: Key('global_search_${t.id}'),
                     contentPadding: EdgeInsets.zero,
                     leading: DreamArtwork(seed: t.id, imageUrl: t.coverUrl, width: 48, height: 48, borderRadius: 10),
-                    title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text('${t.artistName} • Full Track CC', style: const TextStyle(color: DreamColors.muted)),
+                    title: Text(t.title, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
+                    subtitle: Text('${t.artistName} • Full Track CC', style: TextStyle(color: p.muted)),
                     onTap: () => c.playTrack(t, newQueue: c.globalSearchTracks),
                   ),
                 ),
               ],
               ...c.searchPlaylists.map(
-                (p) => ListTile(
+                (pl) => ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: DreamArtwork(seed: p.id, imageUrl: p.coverUrl, width: 48, height: 48, borderRadius: 10),
-                  title: Text(p.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('Playlist • ${p.curator}', style: const TextStyle(color: DreamColors.muted)),
-                  onTap: () => c.playPlaylistById(p.id),
+                  leading: DreamArtwork(seed: pl.id, imageUrl: pl.coverUrl, width: 48, height: 48, borderRadius: 10),
+                  title: Text(pl.title, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
+                  subtitle: Text('Playlist • ${pl.curator}', style: TextStyle(color: p.muted)),
+                  onTap: () => c.playPlaylistById(pl.id),
                 ),
               ),
             ] else ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
+                  Text(
                     'Tìm kiếm gần đây',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
-                      color: DreamColors.ink,
+                      color: p.ink,
                     ),
                   ),
                   if (c.recentSearches.isNotEmpty)
                     GestureDetector(
                       onTap: c.clearAllRecentSearch,
-                      child: const Text(
+                      child: Text(
                         'Xóa tất cả',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: DreamColors.muted,
+                          color: p.muted,
                         ),
                       ),
                     ),
@@ -257,31 +260,31 @@ class _SearchScreenState extends State<SearchScreen> {
                           children: [
                             Text(
                               item.title,
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: p.ink),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               item.subtitle,
-                              style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                              style: TextStyle(fontSize: 12, color: p.muted),
                             ),
                           ],
                         ),
                       ),
                       IconButton(
                         onPressed: () => c.deleteRecentSearch(item.id),
-                        icon: const Icon(Icons.close_rounded, size: 18, color: DreamColors.muted),
+                        icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
                       ),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 'Khám phá theo gu',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: DreamColors.ink,
+                  color: p.ink,
                 ),
               ),
               const SizedBox(height: 12),
@@ -365,39 +368,39 @@ class _SearchScreenState extends State<SearchScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
-                    color: DreamColors.surface,
+                    color: p.surface,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: DreamColors.border),
+                    border: Border.all(color: p.border),
                   ),
                   child: Row(
                     children: [
                       Container(
                         width: 40,
                         height: 40,
-                        decoration: const BoxDecoration(
-                          color: DreamColors.surfaceSoft,
+                        decoration: BoxDecoration(
+                          color: p.surfaceSoft,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.graphic_eq_rounded, color: DreamColors.ink, size: 20),
+                        child: Icon(Icons.graphic_eq_rounded, color: p.ink, size: 20),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               'Giai điệu này là gì?',
-                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: p.ink),
                             ),
-                            SizedBox(height: 2),
+                            const SizedBox(height: 2),
                             Text(
                               'Chạm để nhận diện bài hát đang nghe',
-                              style: TextStyle(fontSize: 12, color: DreamColors.muted),
+                              style: TextStyle(fontSize: 12, color: p.muted),
                             ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.chevron_right_rounded, color: DreamColors.muted),
+                      Icon(Icons.chevron_right_rounded, color: p.muted),
                     ],
                   ),
                 ),

@@ -135,6 +135,22 @@ class DreamApiClient {
     return DreamUser.fromJson(_unwrap(res));
   }
 
+  Future<DreamUser> refreshSession() async {
+    final token = refreshToken;
+    if (token == null || token.isEmpty) {
+      throw DreamApiException('Không có refresh token.', statusCode: 401);
+    }
+    final res = await _client.post(
+      _uri('/api/v1/auth/refresh'),
+      headers: _headers,
+      body: jsonEncode({'refreshToken': token}),
+    );
+    final data = _unwrap(res);
+    accessToken = data['accessToken'] as String?;
+    refreshToken = data['refreshToken'] as String?;
+    return DreamUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
   Future<DreamUser> updateProfile({
     String? displayName,
     String? handle,
@@ -222,6 +238,28 @@ class DreamApiClient {
         .whereType<Map<String, dynamic>>()
         .map(DreamGenre.fromJson)
         .toList();
+  }
+
+  Future<List<DreamTrack>> getGenreTracks(String slug) async {
+    final res = await _client.get(_uri('/api/v1/genres/$slug'), headers: _headers);
+    final data = _unwrap(res);
+    return (data['tracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<void> recordPlayEvent(
+    String trackId, {
+    int playedMs = 12000,
+    String source = 'discover',
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/tracks/$trackId/play-events'),
+      headers: _headers,
+      body: jsonEncode({'playedMs': playedMs, 'source': source}),
+    );
+    _unwrap(res);
   }
 
   Future<List<DreamSearchHistory>> getRecentSearch() async {

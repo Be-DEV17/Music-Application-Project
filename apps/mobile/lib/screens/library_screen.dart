@@ -121,6 +121,7 @@ class LibraryScreen extends StatelessWidget {
       ('artist', 'Nghệ sĩ'),
     ];
 
+    final p = context.dream;
     final sortLabel = switch (controller.librarySort) {
       'alpha' => 'Tên A-Z',
       'track_count' => 'Nhiều bài nhất',
@@ -130,14 +131,14 @@ class LibraryScreen extends StatelessWidget {
     return SafeArea(
       bottom: false,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 165),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -147,13 +148,13 @@ class LibraryScreen extends StatelessWidget {
                           fontSize: 32,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -1.0,
-                          color: DreamColors.ink,
+                          color: p.ink,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
                         'Giữ lại những điều bạn yêu.',
-                        style: TextStyle(fontSize: 13.5, color: DreamColors.muted),
+                        style: TextStyle(fontSize: 13.5, color: p.muted),
                       ),
                     ],
                   ),
@@ -161,8 +162,8 @@ class LibraryScreen extends StatelessWidget {
                 Container(
                   width: 40,
                   height: 40,
-                  decoration: const BoxDecoration(
-                    color: DreamColors.surfaceSoft,
+                  decoration: BoxDecoration(
+                    color: p.surfaceSoft,
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
@@ -176,7 +177,7 @@ class LibraryScreen extends StatelessWidget {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.upload_rounded, color: DreamColors.ink, size: 20),
+                    icon: Icon(Icons.upload_rounded, color: p.ink, size: 20),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -211,15 +212,15 @@ class LibraryScreen extends StatelessWidget {
                     selected: selected,
                     showCheckmark: false,
                     onSelected: (_) => controller.setLibraryFilter(key),
-                    selectedColor: DreamColors.ink,
-                    backgroundColor: DreamColors.surfaceSoft,
+                    selectedColor: p.chipSelectedBg,
+                    backgroundColor: p.surfaceSoft,
                     labelStyle: TextStyle(
-                      color: selected ? Colors.white : DreamColors.ink,
-                      fontWeight: FontWeight.w600,
+                      color: selected ? p.chipSelectedFg : p.ink,
+                      fontWeight: FontWeight.w700,
                       fontSize: 13,
                     ),
                     shape: const StadiumBorder(),
-                    side: BorderSide.none,
+                    side: BorderSide(color: selected ? Colors.transparent : p.border),
                   );
                 },
               ),
@@ -252,13 +253,13 @@ class LibraryScreen extends StatelessWidget {
             ),
             const SizedBox(height: 22),
             if (controller.libraryFilter == 'artist') ...[
-              const Text(
+              Text(
                 'Nghệ sĩ đang theo dõi',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DreamColors.ink),
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: p.ink),
               ),
               const SizedBox(height: 12),
               if (lib.artists.isEmpty)
-                const Text('Bạn chưa theo dõi nghệ sĩ nào.', style: TextStyle(color: DreamColors.muted))
+                Text('Bạn chưa theo dõi nghệ sĩ nào.', style: TextStyle(color: p.muted))
               else
                 ...lib.artists.map(
                   (artist) => ListTile(
@@ -271,9 +272,9 @@ class LibraryScreen extends StatelessWidget {
                       borderRadius: 25,
                       icon: Icons.person_rounded,
                     ),
-                    title: Text(artist.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: const Text('Nghệ sĩ • Đang theo dõi',
-                        style: TextStyle(color: DreamColors.muted, fontSize: 12)),
+                    title: Text(artist.name, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
+                    subtitle: Text('Nghệ sĩ • Đang theo dõi',
+                        style: TextStyle(color: p.muted, fontSize: 12)),
                     trailing: TextButton(
                       onPressed: () => controller.unfollowArtist(artist.id),
                       child: const Text('Bỏ theo dõi'),
@@ -281,9 +282,9 @@ class LibraryScreen extends StatelessWidget {
                   ),
                 ),
             ] else if (controller.libraryFilter == 'album') ...[
-              const Text(
+              Text(
                 'Album tuyển chọn',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DreamColors.ink),
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: p.ink),
               ),
               const SizedBox(height: 12),
               ...lib.albums.map(
@@ -296,16 +297,16 @@ class LibraryScreen extends StatelessWidget {
                     height: 54,
                     borderRadius: 12,
                   ),
-                  title: Text(album.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  title: Text(album.title, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
                   subtitle: Text('${album.artistName} • ${album.albumType.toUpperCase()}',
-                      style: const TextStyle(color: DreamColors.muted, fontSize: 12)),
+                      style: TextStyle(color: p.muted, fontSize: 12)),
                 ),
               ),
             ] else ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Playlist của bạn',
                       maxLines: 1,
@@ -313,7 +314,7 @@ class LibraryScreen extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        color: DreamColors.ink,
+                        color: p.ink,
                       ),
                     ),
                   ),
@@ -324,14 +325,14 @@ class LibraryScreen extends StatelessWidget {
                       children: [
                         Text(
                           sortLabel,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
-                            color: DreamColors.muted,
+                            color: p.muted,
                           ),
                         ),
                         const SizedBox(width: 4),
-                        const Icon(Icons.swap_vert_rounded, size: 16, color: DreamColors.muted),
+                        Icon(Icons.swap_vert_rounded, size: 16, color: p.muted),
                       ],
                     ),
                   ),
@@ -363,10 +364,10 @@ class LibraryScreen extends StatelessWidget {
                                 playlist.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
-                                  color: DreamColors.ink,
+                                  color: p.ink,
                                 ),
                               ),
                               const SizedBox(height: 3),
@@ -382,9 +383,9 @@ class LibraryScreen extends StatelessWidget {
                                   ],
                                   Text(
                                     '${playlist.trackCount} bài hát • ${playlist.curator}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12.5,
-                                      color: DreamColors.muted,
+                                      color: p.muted,
                                     ),
                                   ),
                                 ],
@@ -394,7 +395,7 @@ class LibraryScreen extends StatelessWidget {
                         ),
                         IconButton(
                           key: Key('playlist_menu_${playlist.id}'),
-                          icon: const Icon(Icons.more_horiz_rounded, color: DreamColors.muted),
+                          icon: Icon(Icons.more_horiz_rounded, color: p.muted),
                           onPressed: () => _showPlaylistMenu(context, playlist),
                         ),
                       ],
@@ -406,7 +407,7 @@ class LibraryScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Nhạc đã tải lên',
                       maxLines: 1,
@@ -414,7 +415,7 @@ class LibraryScreen extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        color: DreamColors.ink,
+                        color: p.ink,
                       ),
                     ),
                   ),
@@ -432,11 +433,11 @@ class LibraryScreen extends StatelessWidget {
                 ],
               ),
               if (controller.myUploadedTracks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
                     'Bạn chưa tải lên file nhạc nào.',
-                    style: TextStyle(color: DreamColors.muted, fontSize: 13),
+                    style: TextStyle(color: p.muted, fontSize: 13),
                   ),
                 )
               else
@@ -444,10 +445,10 @@ class LibraryScreen extends StatelessWidget {
                   (track) => Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Material(
-                      color: DreamColors.surface,
+                      color: p.surface,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
-                        side: const BorderSide(color: DreamColors.border),
+                        side: BorderSide(color: p.border),
                       ),
                       child: ListTile(
                         key: Key('uploaded_track_${track.id}'),
@@ -465,11 +466,11 @@ class LibraryScreen extends StatelessWidget {
                           track.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          style: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
                         ),
                         subtitle: Text(
                           '${track.artistName} • ${track.visibility == "public" ? "Công khai" : "Riêng tư"}',
-                          style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                          style: TextStyle(fontSize: 12, color: p.muted),
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -483,14 +484,14 @@ class LibraryScreen extends StatelessWidget {
                                     ? Icons.public_rounded
                                     : Icons.lock_outline_rounded,
                                 size: 20,
-                                color: DreamColors.ink,
+                                color: p.ink,
                               ),
                               onPressed: () => controller.toggleTrackVisibility(track),
                             ),
                             IconButton(
                               key: Key('download_file_${track.id}'),
                               tooltip: 'Tải file về máy',
-                              icon: const Icon(Icons.download_rounded, size: 20, color: DreamColors.ink),
+                              icon: Icon(Icons.download_rounded, size: 20, color: p.ink),
                               onPressed: () async {
                                 final path = await controller.downloadTrackToDevice(track);
                                 if (!context.mounted) return;

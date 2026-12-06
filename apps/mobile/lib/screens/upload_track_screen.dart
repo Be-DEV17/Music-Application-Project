@@ -98,16 +98,17 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
   Widget build(BuildContext context) {
     final isPlus = widget.controller.user?.isPlus ?? false;
     final maxLabel = isPlus ? '100 MB (Dream.plus)' : '50 MB (Free)';
+    final p = context.dream;
 
     return Scaffold(
-      backgroundColor: DreamColors.background,
+      backgroundColor: p.background,
       appBar: AppBar(
-        backgroundColor: DreamColors.background,
+        backgroundColor: p.background,
         elevation: 0,
-        leading: const BackButton(color: DreamColors.ink),
-        title: const Text(
+        leading: BackButton(color: p.ink),
+        title: Text(
           'Tải nhạc lên',
-          style: TextStyle(color: DreamColors.ink, fontWeight: FontWeight.w800),
+          style: TextStyle(color: p.ink, fontWeight: FontWeight.w800),
         ),
       ),
       body: AnimatedBuilder(
@@ -168,10 +169,12 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                 TextField(
                   key: const Key('upload_title_input'),
                   controller: _titleCtrl,
+                  style: TextStyle(color: p.ink),
                   decoration: InputDecoration(
                     labelText: 'Tên bài hát',
+                    labelStyle: TextStyle(color: p.muted),
                     filled: true,
-                    fillColor: DreamColors.surface,
+                    fillColor: p.surface,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
@@ -179,27 +182,31 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                 TextField(
                   key: const Key('upload_artist_input'),
                   controller: _artistCtrl,
+                  style: TextStyle(color: p.ink),
                   decoration: InputDecoration(
                     labelText: 'Nghệ sĩ',
+                    labelStyle: TextStyle(color: p.muted),
                     filled: true,
-                    fillColor: DreamColors.surface,
+                    fillColor: p.surface,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _albumCtrl,
+                  style: TextStyle(color: p.ink),
                   decoration: InputDecoration(
                     labelText: 'Album',
+                    labelStyle: TextStyle(color: p.muted),
                     filled: true,
-                    fillColor: DreamColors.surface,
+                    fillColor: p.surface,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
+                Text(
                   'Thể loại',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.ink),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -215,10 +222,10 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                       label: Text(g.$2),
                       selected: _genreSlug == g.$1,
                       showCheckmark: false,
-                      selectedColor: DreamColors.ink,
-                      backgroundColor: DreamColors.surfaceSoft,
+                      selectedColor: p.chipSelectedBg,
+                      backgroundColor: p.surfaceSoft,
                       labelStyle: TextStyle(
-                        color: _genreSlug == g.$1 ? Colors.white : DreamColors.ink,
+                        color: _genreSlug == g.$1 ? p.chipSelectedFg : p.ink,
                         fontWeight: FontWeight.w600,
                       ),
                       onSelected: (_) => setState(() => _genreSlug = g.$1),
@@ -226,9 +233,9 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 18),
-                const Text(
+                Text(
                   'Quyền hiển thị',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.ink),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -308,30 +315,31 @@ class _VisibilityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: selected ? DreamColors.ink : DreamColors.surface,
+            color: selected ? p.heroCard : p.surface,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: selected ? DreamColors.lime : DreamColors.border,
+              color: selected ? DreamColors.lime : p.border,
               width: selected ? 2 : 1,
             ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: selected ? DreamColors.lime : DreamColors.ink, size: 20),
+              Icon(icon, color: selected ? DreamColors.lime : p.ink, size: 20),
               const SizedBox(height: 8),
               Text(
                 title,
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w800,
-                  color: selected ? Colors.white : DreamColors.ink,
+                  color: selected ? Colors.white : p.ink,
                 ),
               ),
               const SizedBox(height: 2),
@@ -339,7 +347,7 @@ class _VisibilityCard extends StatelessWidget {
                 subtitle,
                 style: TextStyle(
                   fontSize: 11,
-                  color: selected ? Colors.white70 : DreamColors.muted,
+                  color: selected ? Colors.white70 : p.muted,
                 ),
               ),
             ],

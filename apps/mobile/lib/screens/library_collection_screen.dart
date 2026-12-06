@@ -124,16 +124,17 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                 t.artistName.toLowerCase().contains(_filterQuery.toLowerCase()))
             .toList();
 
+    final p = context.dream;
     return Scaffold(
-      backgroundColor: DreamColors.background,
+      backgroundColor: p.background,
       appBar: AppBar(
-        backgroundColor: DreamColors.background,
+        backgroundColor: p.background,
         elevation: 0,
-        leading: const BackButton(color: DreamColors.ink),
+        leading: BackButton(color: p.ink),
         title: Text(
           title,
-          style: const TextStyle(
-            color: DreamColors.ink,
+          style: TextStyle(
+            color: p.ink,
             fontWeight: FontWeight.w800,
             fontSize: 19,
           ),
@@ -235,17 +236,18 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
             const SizedBox(height: 14),
             Container(
               decoration: BoxDecoration(
-                color: DreamColors.surfaceSoft,
+                color: p.surfaceSoft,
                 borderRadius: BorderRadius.circular(14),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: TextField(
                 key: const Key('collection_filter_input'),
                 onChanged: (v) => setState(() => _filterQuery = v),
-                decoration: const InputDecoration(
-                  icon: Icon(Icons.search_rounded, color: DreamColors.muted, size: 20),
+                style: TextStyle(color: p.ink),
+                decoration: InputDecoration(
+                  icon: Icon(Icons.search_rounded, color: p.muted, size: 20),
                   hintText: 'Lọc bài hát hoặc nghệ sĩ...',
-                  hintStyle: TextStyle(color: DreamColors.muted, fontSize: 13.5),
+                  hintStyle: TextStyle(color: p.muted, fontSize: 13.5),
                   border: InputBorder.none,
                 ),
               ),
@@ -264,7 +266,7 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                     isLikedMode
                         ? 'Chưa có bài hát yêu thích nào.'
                         : 'Chưa có bài hát tải xuống ngoại tuyến.',
-                    style: const TextStyle(color: DreamColors.muted),
+                    style: TextStyle(color: p.muted),
                   ),
                 ),
               )
@@ -273,10 +275,10 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                 (track) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Material(
-                    color: DreamColors.surface,
+                    color: p.surface,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
-                      side: const BorderSide(color: DreamColors.border),
+                      side: BorderSide(color: p.border),
                     ),
                     child: ListTile(
                       key: Key('collection_track_${track.id}'),
@@ -295,13 +297,13 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                       track.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: p.ink),
                     ),
                     subtitle: Text(
                       '${track.artistName} • ${_fmtDuration(track.durationMs)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: DreamColors.muted),
+                      style: TextStyle(fontSize: 12, color: p.muted),
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -315,7 +317,7 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                           },
                           icon: Icon(
                             track.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                            color: track.isLiked ? const Color(0xFF72A61D) : DreamColors.muted,
+                            color: track.isLiked ? const Color(0xFF72A61D) : p.muted,
                             size: 20,
                           ),
                         ),
@@ -334,14 +336,14 @@ class _LibraryCollectionScreenState extends State<LibraryCollectionScreen> {
                             track.isDownloaded
                                 ? Icons.download_done_rounded
                                 : Icons.download_outlined,
-                            color: track.isDownloaded ? const Color(0xFF72A61D) : DreamColors.muted,
+                            color: track.isDownloaded ? const Color(0xFF72A61D) : p.muted,
                             size: 20,
                           ),
                         ),
                         IconButton(
                           tooltip: 'Thêm vào playlist',
                           onPressed: () => _showAddToPlaylistSheet(track),
-                          icon: const Icon(Icons.playlist_add_rounded, color: DreamColors.ink, size: 20),
+                          icon: Icon(Icons.playlist_add_rounded, color: p.ink, size: 20),
                         ),
                       ],
                     ),

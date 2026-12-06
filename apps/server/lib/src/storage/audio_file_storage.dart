@@ -23,6 +23,11 @@ class SavedAudioFile {
   final String mimeType;
 }
 
+class AudioFileTooLargeException implements Exception {
+  const AudioFileTooLargeException(this.maxBytes);
+  final int maxBytes;
+}
+
 /// Abstraction for per-user physical audio file storage (Docker Volume / future S3).
 abstract class AudioFileStorage {
   Future<SavedAudioFile> saveAudioBytes({
@@ -31,6 +36,15 @@ abstract class AudioFileStorage {
     required String extension,
     required String mimeType,
     required List<int> bytes,
+  });
+
+  Future<SavedAudioFile> saveAudioStream({
+    required String userId,
+    required String trackId,
+    required String extension,
+    required String mimeType,
+    required Stream<List<int>> stream,
+    required int maxBytes,
   });
 
   Future<int?> getFileLength(String relativePath);
@@ -122,6 +136,60 @@ class LocalAudioFileStorage implements AudioFileStorage {
       sizeBytes: bytes.length,
       mimeType: mimeType,
     );
+  }
+
+  @override
+  Future<SavedAudioFile> saveAudioStream({
+    required String userId,
+    required String trackId,
+    required String extension,
+    required String mimeType,
+    required Stream<List<int>> stream,
+    required int maxBytes,
+  }) async {
+    final safeUser = _sanitizeSegment(userId);
+    final safeTrack = _sanitizeSegment(trackId);
+    final safeExt = _sanitizeSegment(extension);
+    final rel = '$safeUser/$safeTrack.$safeExt';
+    final finalFile = _resolveRelative(rel);
+    await finalFile.parent.create(recursive: true);
+    final tmpFile = File('${finalFile.path}.tmp');
+    final sink = tmpFile.openWrite();
+    var totalBytes = 0;
+    var sinkClosed = false;
+    try {
+      await for (final chunk in stream) {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBytes) {
+          throw AudioFileTooLargeException(maxBytes);
+        }
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+      sinkClosed = true;
+      if (await finalFile.exists()) {
+        await finalFile.delete();
+      }
+      await tmpFile.rename(finalFile.path);
+      return SavedAudioFile(
+        relativePath: rel,
+        sizeBytes: totalBytes,
+        mimeType: mimeType,
+      );
+    } catch (_) {
+      if (!sinkClosed) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   @override
