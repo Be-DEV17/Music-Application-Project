@@ -1,6 +1,8 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
-/// Renders atmospheric gradient cover art with optional network image overlay.
+/// Renders atmospheric gradient cover art with cached network image overlay.
 class DreamArtwork extends StatelessWidget {
   const DreamArtwork({
     super.key,
@@ -29,9 +31,46 @@ class DreamArtwork extends StatelessWidget {
     };
   }
 
+  String _resolvedImageUrl() {
+    final raw = imageUrl.trim();
+    if (raw.isEmpty) return '';
+    if (kIsWeb && Uri.base.scheme == 'https') {
+      if (raw.startsWith('/')) {
+        return '${Uri.base.origin}$raw';
+      }
+      if (raw.startsWith('http://')) {
+        final parsed = Uri.tryParse(raw);
+        if (parsed != null && parsed.host == Uri.base.host) {
+          return parsed
+              .replace(
+                scheme: 'https',
+                port: Uri.base.hasPort ? Uri.base.port : 443,
+              )
+              .toString();
+        }
+      }
+    }
+    return raw;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final resolvedUrl = _resolvedImageUrl();
     final colors = _paletteForSeed(seed);
+    final cacheW = (width != null && width!.isFinite && width! > 0)
+        ? (width! * 2).round().clamp(96, 720)
+        : 480;
+    final cacheH = (height != null && height!.isFinite && height! > 0)
+        ? (height! * 2).round().clamp(96, 720)
+        : null;
+    final fallbackIcon = Center(
+      child: Icon(
+        icon,
+        color: Colors.white.withValues(alpha: 0.45),
+        size: (width != null && width! < 60) ? 20 : 34,
+      ),
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
       child: Container(
@@ -47,18 +86,16 @@ class DreamArtwork extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Center(
-              child: Icon(
-                icon,
-                color: Colors.white.withValues(alpha: 0.42),
-                size: (width != null && width! < 60) ? 20 : 34,
-              ),
-            ),
-            if (imageUrl.startsWith('http'))
-              Image.network(
-                imageUrl,
+            fallbackIcon,
+            if (resolvedUrl.startsWith('http'))
+              CachedNetworkImage(
+                imageUrl: resolvedUrl,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                memCacheWidth: cacheW,
+                memCacheHeight: cacheH,
+                fadeInDuration: const Duration(milliseconds: 200),
+                placeholder: (_, _) => fallbackIcon,
+                errorWidget: (_, _, _) => const SizedBox.shrink(),
               ),
           ],
         ),

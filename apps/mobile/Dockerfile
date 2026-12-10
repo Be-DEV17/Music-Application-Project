@@ -6,7 +6,8 @@ COPY apps/mobile/pubspec.* ./
 RUN flutter pub get
 
 COPY apps/mobile/ ./
-RUN flutter pub get && flutter build web --release --dart-define=API_BASE_URL=http://localhost:8080
+ARG API_BASE_URL=""
+RUN flutter pub get && flutter build web --release --dart-define=API_BASE_URL=${API_BASE_URL}
 
 FROM nginx:1.27-alpine
 COPY --from=build /app/build/web /usr/share/nginx/html

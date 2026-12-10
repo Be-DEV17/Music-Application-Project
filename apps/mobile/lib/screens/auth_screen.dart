@@ -296,14 +296,19 @@ class _ServerUrlDialogState extends State<_ServerUrlDialog> {
             key: const Key('server_url_input'),
             controller: _ctrl,
             decoration: const InputDecoration(
-              hintText: 'http://192.168.x.x:8080',
-              helperText: 'Dùng IP LAN khi chạy trên điện thoại qua Wi-Fi',
+              hintText: 'https://music.yourdomain.com',
+              helperText: 'Khuyên dùng HTTPS để bảo mật phiên đăng nhập & phát nhạc',
             ),
           ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
+            runSpacing: 6,
             children: [
+              ActionChip(
+                label: const Text('https://localhost'),
+                onPressed: () => _ctrl.text = 'https://localhost',
+              ),
               ActionChip(
                 label: const Text('localhost:8080'),
                 onPressed: () => _ctrl.text = 'http://localhost:8080',

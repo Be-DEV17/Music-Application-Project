@@ -22,16 +22,34 @@ class ApiRouter {
     required JwtService jwtService,
     required AudioFileStorage audioStorage,
     JamendoCatalogService? jamendoService,
+    String? publicBaseUrl,
   })  : _repo = repository,
         _jwt = jwtService,
         _storage = audioStorage,
-        _jamendo = jamendoService ?? JamendoCatalogService();
+        _jamendo = jamendoService ?? JamendoCatalogService(),
+        _publicBaseUrl = (publicBaseUrl ?? '').trim().replaceAll(RegExp(r'/+$'), '');
 
   final MusicRepository _repo;
   final JwtService _jwt;
   final AudioFileStorage _storage;
   final JamendoCatalogService _jamendo;
+  final String _publicBaseUrl;
   int _trackSeq = 100;
+
+  /// Resolves the public scheme+host so URLs stay HTTPS behind a TLS reverse proxy.
+  String _publicOrigin(Request req) {
+    if (_publicBaseUrl.isNotEmpty) return _publicBaseUrl;
+    final forwardedProto = req.headers['x-forwarded-proto']?.split(',').first.trim();
+    final forwardedHost =
+        req.headers['x-forwarded-host']?.split(',').first.trim() ?? req.headers['host']?.trim();
+    if (forwardedProto != null &&
+        forwardedProto.isNotEmpty &&
+        forwardedHost != null &&
+        forwardedHost.isNotEmpty) {
+      return '$forwardedProto://$forwardedHost';
+    }
+    return req.requestedUri.origin;
+  }
 
   Router get router {
     final r = Router();
@@ -94,7 +112,12 @@ class ApiRouter {
     r.get('/api/v1/tracks/<trackId>/stream', _getTrackStream);
     r.get('/api/v1/tracks/<trackId>/audio', _streamTrackAudio);
     r.get('/api/v1/tracks/<trackId>/download', _downloadTrackFile);
+    r.post('/api/v1/tracks/<trackId>/cover', _uploadTrackCover);
+    r.get('/api/v1/tracks/<trackId>/cover', _serveTrackCover);
     r.get('/api/v1/tracks/<trackId>/lyrics', _getTrackLyrics);
+    r.put('/api/v1/tracks/<trackId>/lyrics', _updateTrackLyrics);
+    r.get('/api/v1/tracks/<trackId>/radio', _getTrackRadio);
+    r.post('/api/v1/tracks/<trackId>/report', _reportTrack);
     r.post('/api/v1/tracks/<trackId>/play-events', _recordPlayEvent);
     r.get('/api/v1/history', _getListeningHistory);
 
@@ -671,7 +694,8 @@ class ApiRouter {
     final fields = <String, String>{};
     String? originalFilename;
     SavedAudioFile? savedFile;
-    String? pendingTrackId;
+    String? uploadedCoverUrl;
+    final pendingTrackId = 'trk_${DateTime.now().microsecondsSinceEpoch}_${++_trackSeq}';
     Response? uploadError;
     var hasFilePart = false;
 
@@ -687,7 +711,36 @@ class ApiRouter {
       final filenameMatch = RegExp(r'filename="([^"]*)"').firstMatch(disposition);
       final filename = filenameMatch?.group(1);
 
-      if ((fieldName == 'file' || (filename != null && filename.isNotEmpty)) &&
+      if (fieldName == 'cover' && filename != null && filename.isNotEmpty) {
+        final coverFormat = LocalAudioFileStorage.detectCoverFormat(
+          filename: filename,
+          headerMimeType: part.headers['content-type'],
+        );
+        if (coverFormat == null) {
+          await part.drain<void>();
+          continue;
+        }
+        final coverChunks = <int>[];
+        var tooBig = false;
+        await for (final chunk in part) {
+          if (coverChunks.length + chunk.length > LocalAudioFileStorage.maxCoverBytes) {
+            tooBig = true;
+            break;
+          }
+          coverChunks.addAll(chunk);
+        }
+        if (!tooBig && coverChunks.isNotEmpty) {
+          await _storage.saveCoverBytes(
+            userId: userId,
+            trackId: pendingTrackId,
+            extension: coverFormat.extension,
+            mimeType: coverFormat.mimeType,
+            bytes: coverChunks,
+          );
+          uploadedCoverUrl =
+              '${_publicOrigin(req)}/api/v1/tracks/$pendingTrackId/cover';
+        }
+      } else if ((fieldName == 'file' || (filename != null && filename.isNotEmpty)) &&
           savedFile == null) {
         hasFilePart = true;
         originalFilename = filename ?? 'audio.mp3';
@@ -705,7 +758,6 @@ class ApiRouter {
           );
           continue;
         }
-        pendingTrackId = 'trk_${DateTime.now().microsecondsSinceEpoch}_${++_trackSeq}';
         try {
           savedFile = await _storage.saveAudioStream(
             userId: userId,
@@ -735,7 +787,7 @@ class ApiRouter {
       return uploadError;
     }
 
-    if (!hasFilePart || savedFile == null || pendingTrackId == null || savedFile.sizeBytes == 0) {
+    if (!hasFilePart || savedFile == null || savedFile.sizeBytes == 0) {
       if (savedFile != null) {
         await _storage.deleteFile(savedFile.relativePath);
       }
@@ -755,8 +807,8 @@ class ApiRouter {
     final genreSlug = (fields['genreSlug'] ?? '').trim().isNotEmpty
         ? fields['genreSlug']!.trim()
         : 'indie-viet';
-    final visibilityRaw = (fields['visibility'] ?? 'private').trim().toLowerCase();
-    final visibility = (visibilityRaw == 'public') ? 'public' : 'private';
+    final visibilityRaw = (fields['visibility'] ?? 'public').trim().toLowerCase();
+    final visibility = (visibilityRaw == 'private') ? 'private' : 'public';
     final durationMs = int.tryParse(fields['durationMs'] ?? '') ?? 180000;
     final moodRaw = (fields['moodTags'] ?? 'for_you').trim();
     final moodTags = moodRaw
@@ -764,6 +816,10 @@ class ApiRouter {
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
+    final lyricsRaw = fields['lyrics'] ?? '';
+    final parsedLyrics = lyricsRaw.trim().isNotEmpty
+        ? LyricLine.parseLyricsText(lyricsRaw)
+        : const <LyricLine>[];
 
     final saved = savedFile;
     final trackId = pendingTrackId;
@@ -783,6 +839,8 @@ class ApiRouter {
         visibility: visibility,
         genreSlug: genreSlug,
         moodTags: moodTags.isEmpty ? const ['for_you'] : moodTags,
+        coverUrl: uploadedCoverUrl ?? fields['coverUrl'],
+        lyrics: parsedLyrics,
       );
 
       return _ok(track.toJson(viewerUserId: userId), statusCode: 201);
@@ -865,7 +923,7 @@ class ApiRouter {
         (profile != null ? _jwt.signUserToken(userId: profile.id, email: profile.email) : '');
     final tokenSuffix = streamToken.isNotEmpty ? '?token=$streamToken' : '';
 
-    final origin = req.requestedUri.origin;
+    final origin = _publicOrigin(req);
     return _ok({
       'trackId': track.id,
       'grantedQuality': grantedQuality,
@@ -968,11 +1026,159 @@ class ApiRouter {
     );
   }
 
+  Future<Response> _uploadTrackCover(Request req, String trackId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final rawContentType = req.headers['content-type'];
+    if (rawContentType == null) {
+      return _error(400, 'INVALID_CONTENT_TYPE', 'Yêu cầu multipart/form-data.');
+    }
+    final mediaType = MediaType.parse(rawContentType);
+    final boundary = mediaType.parameters['boundary'];
+    if (mediaType.mimeType != 'multipart/form-data' ||
+        boundary == null ||
+        boundary.isEmpty) {
+      return _error(400, 'INVALID_CONTENT_TYPE', 'Yêu cầu multipart/form-data.');
+    }
+
+    final existing = await _repo.getTrack(userId, trackId);
+    if (existing == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
+    if (existing.ownerUserId != userId) {
+      return _error(403, 'FORBIDDEN', 'Bạn không có quyền sửa ảnh bìa.');
+    }
+
+    final coverBytes = <int>[];
+    AudioFormatInfo? coverFormat;
+    final parts = MimeMultipartTransformer(boundary).bind(req.read());
+    await for (final part in parts) {
+      final disposition = part.headers['content-disposition'] ?? '';
+      final filenameMatch = RegExp(r'filename="([^"]*)"').firstMatch(disposition);
+      final filename = filenameMatch?.group(1) ?? 'cover.jpg';
+      final detected = LocalAudioFileStorage.detectCoverFormat(
+        filename: filename,
+        headerMimeType: part.headers['content-type'],
+      );
+      if (detected != null && coverFormat == null) {
+        coverFormat = detected;
+        await for (final chunk in part) {
+          if (coverBytes.length + chunk.length > LocalAudioFileStorage.maxCoverBytes) {
+            await part.drain<void>();
+            return _error(413, 'COVER_TOO_LARGE', 'Ảnh bìa vượt quá 5 MB.');
+          }
+          coverBytes.addAll(chunk);
+        }
+      } else {
+        await part.drain<void>();
+      }
+    }
+
+    if (coverFormat == null || coverBytes.isEmpty) {
+      return _error(400, 'INVALID_COVER', 'Chỉ hỗ trợ ảnh bìa .jpg, .png, .webp.');
+    }
+
+    await _storage.saveCoverBytes(
+      userId: userId,
+      trackId: trackId,
+      extension: coverFormat.extension,
+      mimeType: coverFormat.mimeType,
+      bytes: coverBytes,
+    );
+    final coverUrl =
+        '${_publicOrigin(req)}/api/v1/tracks/$trackId/cover?v=${DateTime.now().millisecondsSinceEpoch}';
+    final updated = await _repo.updateTrackMetadata(
+      userId: userId,
+      trackId: trackId,
+      coverUrl: coverUrl,
+    );
+    return _ok(updated.track!.toJson(viewerUserId: userId));
+  }
+
+  Future<Response> _serveTrackCover(Request req, String trackId) async {
+    final cover = await _storage.readCoverFile(trackId);
+    if (cover == null) {
+      return _error(404, 'COVER_NOT_FOUND', 'Không tìm thấy ảnh bìa.');
+    }
+    return Response.ok(
+      cover.bytes,
+      headers: {
+        'content-type': cover.mimeType,
+        'content-length': '${cover.bytes.length}',
+        'cache-control': 'public, max-age=86400',
+      },
+    );
+  }
+
   Future<Response> _getTrackLyrics(Request req, String trackId) async {
     final track = await _repo.getTrack(_optionalUserId(req), trackId);
     if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
     final lyrics = await _repo.getTrackLyrics(trackId);
     return _ok({'trackId': trackId, 'lines': lyrics.map((l) => l.toJson()).toList()});
+  }
+
+  Future<Response> _updateTrackLyrics(Request req, String trackId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final rawText = body['lyricsText'] as String? ?? '';
+      final linesRaw = body['lines'] as List<dynamic>?;
+      final parsed = linesRaw != null
+          ? linesRaw
+              .whereType<Map<String, dynamic>>()
+              .map(
+                (m) => LyricLine(
+                  timeMs: (m['timeMs'] as num? ?? 0).toInt(),
+                  line: m['line'] as String? ?? '',
+                ),
+              )
+              .where((l) => l.line.trim().isNotEmpty)
+              .toList()
+          : LyricLine.parseLyricsText(rawText);
+      final res = await _repo.updateTrackMetadata(
+        userId: userId,
+        trackId: trackId,
+        lyrics: parsed,
+      );
+      return switch (res.status) {
+        MutationStatus.ok => _ok({
+            'trackId': trackId,
+            'lines': parsed.map((l) => l.toJson()).toList(),
+          }),
+        MutationStatus.forbidden =>
+          _error(403, 'FORBIDDEN', 'Bạn không có quyền sửa lời bài hát này.'),
+        MutationStatus.notFound || MutationStatus.conflict =>
+          _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.'),
+      };
+    });
+  }
+
+  Future<Response> _getTrackRadio(Request req, String trackId) async {
+    final userId = _effectiveUserId(req);
+    final limit = int.tryParse(req.url.queryParameters['limit'] ?? '15') ?? 15;
+    final items = await _repo.getRadioTracks(
+      userId: userId,
+      seedTrackId: trackId,
+      limit: limit.clamp(1, 30),
+    );
+    return _ok({
+      'seedTrackId': trackId,
+      'items': items.map((t) => t.toJson(viewerUserId: userId)).toList(),
+    });
+  }
+
+  Future<Response> _reportTrack(Request req, String trackId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final track = await _repo.getTrack(userId, trackId);
+    if (track == null) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
+    return _withJson(req, (body) async {
+      final reason = (body['reason'] as String? ?? 'Nội dung không phù hợp').trim();
+      await _repo.reportTrack(
+        userId: userId,
+        trackId: trackId,
+        reason: reason.isEmpty ? 'Nội dung không phù hợp' : reason,
+      );
+      return _ok({'reported': true, 'trackId': trackId});
+    });
   }
 
   Future<Response> _recordPlayEvent(Request req, String trackId) async {
@@ -983,11 +1189,13 @@ class ApiRouter {
     return _withJson(req, (body) async {
       final playedMs = (body['playedMs'] as num?)?.toInt() ?? 0;
       final source = body['source'] as String? ?? 'discover';
+      final skipped = body['skipped'] as bool? ?? false;
       await _repo.recordPlayEvent(
         userId: userId,
         trackId: trackId,
         playedMs: playedMs,
         source: source,
+        skipped: skipped,
       );
       return _ok({'recorded': true});
     });
@@ -1102,7 +1310,7 @@ class ApiRouter {
     if (!ok) return _error(404, 'TRACK_NOT_FOUND', 'Không tìm thấy bài hát.');
     final token = _bearerToken(req) ?? '';
     final suffix = token.isNotEmpty ? '?token=$token' : '';
-    final origin = req.requestedUri.origin;
+    final origin = _publicOrigin(req);
     return _ok({
       'trackId': trackId,
       'isDownloaded': true,

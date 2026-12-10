@@ -108,6 +108,39 @@ class LyricLine {
   final String line;
 
   Map<String, dynamic> toJson() => {'timeMs': timeMs, 'line': line};
+
+  /// Parses either `[mm:ss.xx] line` LRC format or plain line-by-line lyrics.
+  static List<LyricLine> parseLyricsText(String raw, {int defaultStepMs = 4000}) {
+    final lrcRegex = RegExp(r'^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$');
+    final lines = raw
+        .split(RegExp(r'\r?\n'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty);
+    final result = <LyricLine>[];
+    var fallbackTime = 0;
+    for (final rawLine in lines) {
+      final match = lrcRegex.firstMatch(rawLine);
+      if (match != null) {
+        final min = int.tryParse(match.group(1) ?? '0') ?? 0;
+        final sec = int.tryParse(match.group(2) ?? '0') ?? 0;
+        final fracRaw = match.group(3) ?? '0';
+        final millis = fracRaw.length == 3
+            ? (int.tryParse(fracRaw) ?? 0)
+            : (int.tryParse(fracRaw.padRight(2, '0')) ?? 0) * 10;
+        final text = (match.group(4) ?? '').trim();
+        if (text.isNotEmpty) {
+          result.add(
+            LyricLine(timeMs: min * 60000 + sec * 1000 + millis, line: text),
+          );
+        }
+      } else {
+        result.add(LyricLine(timeMs: fallbackTime, line: rawLine));
+        fallbackTime += defaultStepMs;
+      }
+    }
+    result.sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    return result;
+  }
 }
 
 class TrackItem {
@@ -134,6 +167,7 @@ class TrackItem {
     this.visibility = 'private',
     this.createdAt = '',
     this.downloadCount = 0,
+    this.skipCount = 0,
     this.sourceType = 'upload',
     this.externalStreamUrl = '',
   });
@@ -157,6 +191,7 @@ class TrackItem {
   final List<String> moodTags;
   final int playCount;
   final int downloadCount;
+  final int skipCount;
   final bool isLiked;
   final bool isDownloaded;
   final List<LyricLine> lyrics;
@@ -174,6 +209,9 @@ class TrackItem {
     bool? isDownloaded,
     int? playCount,
     int? downloadCount,
+    int? skipCount,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   }) =>
       TrackItem(
         id: id,
@@ -190,14 +228,15 @@ class TrackItem {
         fileSizeBytes: fileSizeBytes,
         visibility: visibility ?? this.visibility,
         createdAt: createdAt,
-        coverUrl: coverUrl,
+        coverUrl: coverUrl ?? this.coverUrl,
         genreSlug: genreSlug ?? this.genreSlug,
         moodTags: moodTags ?? this.moodTags,
         playCount: playCount ?? this.playCount,
         downloadCount: downloadCount ?? this.downloadCount,
+        skipCount: skipCount ?? this.skipCount,
         isLiked: isLiked ?? this.isLiked,
         isDownloaded: isDownloaded ?? this.isDownloaded,
-        lyrics: lyrics,
+        lyrics: lyrics ?? this.lyrics,
         sourceType: sourceType,
         externalStreamUrl: externalStreamUrl,
       );
@@ -222,6 +261,7 @@ class TrackItem {
         'moodTags': moodTags,
         'playCount': playCount,
         'downloadCount': downloadCount,
+        'skipCount': skipCount,
         'isLiked': isLiked,
         'isDownloaded': isDownloaded,
         'sourceType': sourceType,
@@ -483,6 +523,7 @@ class DiscoverPayload {
     this.recentlyPlayed = const [],
     this.recommendedTracks = const [],
     this.topDownloadedTracks = const [],
+    this.trendingPublicTracks = const [],
   });
 
   final List<MoodChip> moods;
@@ -492,6 +533,7 @@ class DiscoverPayload {
   final List<TrackItem> recentlyPlayed;
   final List<TrackItem> recommendedTracks;
   final List<TrackItem> topDownloadedTracks;
+  final List<TrackItem> trendingPublicTracks;
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
         'moods': moods.map((m) => m.toJson()).toList(),
@@ -515,6 +557,8 @@ class DiscoverPayload {
             recommendedTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
         'topDownloadedTracks':
             topDownloadedTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'trendingPublicTracks':
+            trendingPublicTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
       };
 }
 

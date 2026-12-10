@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../services/dream_api_client.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import 'account_security_screen.dart';
@@ -67,10 +68,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _saveServerUrl() async {
     final next = _serverUrlCtrl.text.trim();
     if (next.isEmpty) return;
+    final insecurePublic = DreamApiClient.isInsecurePublicHttp(next);
     await controller.setServerBaseUrl(next);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Đã lưu máy chủ: ${controller.api.baseUrl}')),
+      SnackBar(
+        content: Text(
+          insecurePublic
+              ? 'Đã lưu ${controller.api.baseUrl} (Cảnh báo: nên chuyển sang https:// cho máy chủ công cộng)'
+              : 'Đã lưu máy chủ: ${controller.api.baseUrl}',
+        ),
+      ),
     );
   }
 

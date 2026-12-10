@@ -163,6 +163,8 @@ abstract class MusicRepository {
     required String visibility,
     required String genreSlug,
     required List<String> moodTags,
+    String? coverUrl,
+    List<LyricLine> lyrics = const [],
   });
   Future<TrackMutationResult> updateTrackMetadata({
     required String userId,
@@ -172,14 +174,27 @@ abstract class MusicRepository {
     String? albumTitle,
     String? visibility,
     String? genreSlug,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   });
   Future<TrackMutationResult> deleteUploadedTrack(String userId, String trackId);
   Future<List<LyricLine>> getTrackLyrics(String trackId);
+  Future<List<TrackItem>> getRadioTracks({
+    required String userId,
+    required String seedTrackId,
+    int limit = 15,
+  });
+  Future<void> reportTrack({
+    required String userId,
+    required String trackId,
+    required String reason,
+  });
   Future<void> recordPlayEvent({
     required String userId,
     required String trackId,
     required int playedMs,
     required String source,
+    bool skipped = false,
   });
   Future<List<ListeningHistoryEntry>> getListeningHistory(String userId, {int limit = 20});
   Future<ArtistItem?> getArtist(String userId, String artistId);

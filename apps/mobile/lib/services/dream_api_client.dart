@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import '../models/dream_models.dart';
 
@@ -12,17 +13,63 @@ class DreamApiException implements Exception {
   String toString() => 'DreamApiException($statusCode): $message';
 }
 
-/// HTTP client connecting the Flutter app to the Dart Shelf backend server.
+/// HTTP/HTTPS client connecting the Flutter app to the Dart Shelf backend server.
 class DreamApiClient {
   DreamApiClient({
     String? baseUrl,
     http.Client? httpClient,
-  })  : baseUrl = baseUrl ??
-            const String.fromEnvironment(
-              'API_BASE_URL',
-              defaultValue: 'http://localhost:8080',
-            ),
+  })  : baseUrl = (baseUrl ?? _resolveDefaultBaseUrl()).trim().replaceAll(RegExp(r'/+$'), ''),
         _client = httpClient ?? http.Client();
+
+  static String _resolveDefaultBaseUrl() {
+    const envUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
+    if (envUrl.trim().isNotEmpty) {
+      return envUrl.trim();
+    }
+    if (kIsWeb &&
+        Uri.base.hasScheme &&
+        (Uri.base.scheme == 'https' || Uri.base.scheme == 'http')) {
+      return Uri.base.origin;
+    }
+    return 'http://localhost:8080';
+  }
+
+  /// Resolves relative `/api/...` URLs and upgrades same-host HTTP links to HTTPS
+  /// when the client is connected over HTTPS (prevents Mixed Content on legacy records).
+  String resolveMediaUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('/')) {
+      return '$baseUrl$trimmed';
+    }
+    if (baseUrl.startsWith('https://') && trimmed.startsWith('http://')) {
+      final parsedRaw = Uri.tryParse(trimmed);
+      final parsedBase = Uri.tryParse(baseUrl);
+      if (parsedRaw != null &&
+          parsedBase != null &&
+          parsedRaw.host == parsedBase.host) {
+        return parsedRaw
+            .replace(
+              scheme: 'https',
+              port: parsedBase.hasPort ? parsedBase.port : 443,
+            )
+            .toString();
+      }
+    }
+    return trimmed;
+  }
+
+  /// Returns true if [url] is plain HTTP targeting a public (non-local) host.
+  static bool isInsecurePublicHttp(String url) {
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null || parsed.scheme != 'http') return false;
+    final h = parsed.host.toLowerCase();
+    return h != 'localhost' &&
+        h != '127.0.0.1' &&
+        h != '10.0.2.2' &&
+        !h.startsWith('192.168.') &&
+        !h.startsWith('10.');
+  }
 
   String baseUrl;
   final http.Client _client;
@@ -253,11 +300,53 @@ class DreamApiClient {
     String trackId, {
     int playedMs = 12000,
     String source = 'discover',
+    bool skipped = false,
   }) async {
     final res = await _client.post(
       _uri('/api/v1/tracks/$trackId/play-events'),
       headers: _headers,
-      body: jsonEncode({'playedMs': playedMs, 'source': source}),
+      body: jsonEncode({
+        'playedMs': playedMs,
+        'source': source,
+        'skipped': skipped,
+      }),
+    );
+    _unwrap(res);
+  }
+
+  Future<List<DreamLyricLine>> updateTrackLyrics(
+    String trackId,
+    String lyricsText,
+  ) async {
+    final res = await _client.put(
+      _uri('/api/v1/tracks/$trackId/lyrics'),
+      headers: _headers,
+      body: jsonEncode({'lyricsText': lyricsText}),
+    );
+    final data = _unwrap(res);
+    return (data['lines'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamLyricLine.fromJson)
+        .toList();
+  }
+
+  Future<List<DreamTrack>> getTrackRadio(String trackId, {int limit = 15}) async {
+    final res = await _client.get(
+      _uri('/api/v1/tracks/$trackId/radio', {'limit': '$limit'}),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<void> reportTrack(String trackId, String reason) async {
+    final res = await _client.post(
+      _uri('/api/v1/tracks/$trackId/report'),
+      headers: _headers,
+      body: jsonEncode({'reason': reason}),
     );
     _unwrap(res);
   }
@@ -326,6 +415,9 @@ class DreamApiClient {
     required String genreSlug,
     required String visibility,
     int durationMs = 180000,
+    List<int>? coverBytes,
+    String? coverFilename,
+    String? lyricsText,
   }) async {
     final req = http.MultipartRequest('POST', _uri('/api/v1/tracks/upload'));
     if (accessToken != null) {
@@ -337,9 +429,21 @@ class DreamApiClient {
     req.fields['genreSlug'] = genreSlug;
     req.fields['visibility'] = visibility;
     req.fields['durationMs'] = '$durationMs';
+    if (lyricsText != null && lyricsText.trim().isNotEmpty) {
+      req.fields['lyrics'] = lyricsText;
+    }
     req.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: filename),
     );
+    if (coverBytes != null && coverBytes.isNotEmpty) {
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'cover',
+          coverBytes,
+          filename: coverFilename ?? 'cover.jpg',
+        ),
+      );
+    }
 
     final streamed = await _client.send(req);
     final res = await http.Response.fromStream(streamed);
@@ -405,8 +509,8 @@ class DreamApiClient {
     );
     final data = _unwrap(res);
     return (
-      streamUrl: data['streamUrl'] as String? ?? '',
-      downloadUrl: data['downloadUrl'] as String? ?? '',
+      streamUrl: resolveMediaUrl(data['streamUrl'] as String? ?? ''),
+      downloadUrl: resolveMediaUrl(data['downloadUrl'] as String? ?? ''),
       grantedQuality: data['grantedQuality'] as String? ?? 'high',
     );
   }

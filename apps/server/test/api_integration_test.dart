@@ -822,4 +822,164 @@ void main() {
     expect((topDlB.first as Map<String, dynamic>)['id'], trk2);
     expect((topDlB.first as Map<String, dynamic>)['downloadCount'], greaterThanOrEqualTo(2));
   });
+
+  test('upload defaults to public, supports cover art + synced LRC lyrics, radio, and report', () async {
+    final user = await loginSeedUser();
+    final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/v1/tracks/upload'));
+    req.headers['authorization'] = 'Bearer ${user.accessToken}';
+    req.fields['title'] = 'Sóng Đêm';
+    req.fields['genreSlug'] = 'indie-viet';
+    req.fields['lyrics'] = '[00:00.00] Đêm xuống thật êm\n[00:08.50] Nghe tiếng sóng vỗ';
+    req.files.add(http.MultipartFile.fromBytes('file', _fakeMp3Bytes(1024), filename: 'song_dem.mp3'));
+    req.files.add(http.MultipartFile.fromBytes('cover', [0xFF, 0xD8, 0xFF, 0xE0], filename: 'cover.jpg'));
+
+    final streamed = await req.send();
+    final upRes = await http.Response.fromStream(streamed);
+    expect(upRes.statusCode, 201);
+    final track = (jsonDecode(upRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final id = track['id'] as String;
+    expect(track['visibility'], 'public');
+    expect((track['coverUrl'] as String), contains('/api/v1/tracks/$id/cover'));
+
+    final coverRes = await http.get(Uri.parse('$baseUrl/api/v1/tracks/$id/cover'));
+    expect(coverRes.statusCode, 200);
+    expect(coverRes.headers['content-type'], 'image/jpeg');
+    expect(coverRes.headers['cache-control'], contains('max-age=86400'));
+
+    final lyricsRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$id/lyrics'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(lyricsRes.statusCode, 200);
+    final lines = ((jsonDecode(lyricsRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['lines'] as List;
+    expect(lines.length, 2);
+    expect((lines[1] as Map<String, dynamic>)['timeMs'], 8500);
+
+    final putLyrics = await http.put(
+      Uri.parse('$baseUrl/api/v1/tracks/$id/lyrics'),
+      headers: {'authorization': 'Bearer ${user.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'lyricsText': 'Dòng một\nDòng hai\nDòng ba'}),
+    );
+    expect(putLyrics.statusCode, 200);
+    expect((((jsonDecode(putLyrics.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['lines'] as List).length, 3);
+
+    final radioRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$id/radio'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(radioRes.statusCode, 200);
+    expect((((jsonDecode(radioRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['items'] as List).length, greaterThanOrEqualTo(1));
+
+    final reportRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/tracks/$id/report'),
+      headers: {'authorization': 'Bearer ${user.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'reason': 'Spam test'}),
+    );
+    expect(reportRes.statusCode, 200);
+  });
+
+  test('discover Scoring v2 penalizes skipped tracks and diversifies consecutive artists', () async {
+    final user = await loginSeedUser();
+
+    Future<String> uploadOne(String title, String artist) async {
+      final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/v1/tracks/upload'));
+      req.headers['authorization'] = 'Bearer ${user.accessToken}';
+      req.fields['title'] = title;
+      req.fields['artistName'] = artist;
+      req.fields['genreSlug'] = 'indie-viet';
+      req.files.add(http.MultipartFile.fromBytes('file', _fakeMp3Bytes(512), filename: '$title.mp3'));
+      final res = await http.Response.fromStream(await req.send());
+      expect(res.statusCode, 201);
+      return ((jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id']
+          as String;
+    }
+
+    final a1 = await uploadOne('ArtistA_Hit1', 'Artist Alpha');
+    final a2 = await uploadOne('ArtistA_Hit2', 'Artist Alpha');
+    final b1 = await uploadOne('ArtistB_Fresh', 'Artist Beta');
+
+    // Like both Artist Alpha tracks so Artist Alpha has highest raw score,
+    // and skip a2 repeatedly so a2 gets penalized below b1.
+    await http.put(
+      Uri.parse('$baseUrl/api/v1/library/likes/$a1'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    for (var i = 0; i < 4; i++) {
+      await http.post(
+        Uri.parse('$baseUrl/api/v1/tracks/$a2/play-events'),
+        headers: {'authorization': 'Bearer ${user.accessToken}', 'content-type': 'application/json'},
+        body: jsonEncode({'playedMs': 1500, 'source': 'discover', 'skipped': true}),
+      );
+    }
+
+    final discRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/discover?mood=for_you'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(discRes.statusCode, 200);
+    final rec = ((jsonDecode(discRes.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['recommendedTracks'] as List;
+    final recIds = rec.map((e) => (e as Map<String, dynamic>)['id'] as String).toList();
+    expect(recIds.indexOf(a1), lessThan(recIds.indexOf(a2)));
+    expect(recIds.indexOf(b1), lessThan(recIds.indexOf(a2)));
+    // First two tracks should not repeat the same artist consecutively
+    expect(
+      (rec[0] as Map<String, dynamic>)['artistName'],
+      isNot((rec[1] as Map<String, dynamic>)['artistName']),
+    );
+  });
+
+  test('HTTPS reverse proxy headers produce https stream/cover/download URLs and HSTS header', () async {
+    final user = await loginSeedUser();
+
+    final healthRes = await http.get(
+      Uri.parse('$baseUrl/health'),
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'music.dream.vn',
+      },
+    );
+    expect(healthRes.statusCode, 200);
+    expect(healthRes.headers['strict-transport-security'], contains('max-age=31536000'));
+    expect(healthRes.headers['x-content-type-options'], 'nosniff');
+
+    final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/v1/tracks/upload'));
+    req.headers['authorization'] = 'Bearer ${user.accessToken}';
+    req.headers['x-forwarded-proto'] = 'https';
+    req.headers['x-forwarded-host'] = 'music.dream.vn';
+    req.fields['title'] = 'HTTPS Track';
+    req.files.add(http.MultipartFile.fromBytes('file', _fakeMp3Bytes(512), filename: 'https.mp3'));
+    req.files.add(http.MultipartFile.fromBytes('cover', [0xFF, 0xD8, 0xFF, 0xE0], filename: 'cover.jpg'));
+
+    final upRes = await http.Response.fromStream(await req.send());
+    expect(upRes.statusCode, 201);
+    final track = (jsonDecode(upRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final trackId = track['id'] as String;
+    expect(track['coverUrl'], 'https://music.dream.vn/api/v1/tracks/$trackId/cover');
+
+    final streamRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/tracks/$trackId/stream'),
+      headers: {
+        'authorization': 'Bearer ${user.accessToken}',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'music.dream.vn',
+      },
+    );
+    expect(streamRes.statusCode, 200);
+    final streamData = (jsonDecode(streamRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(streamData['streamUrl'], startsWith('https://music.dream.vn/api/v1/tracks/$trackId/audio'));
+    expect(streamData['downloadUrl'], startsWith('https://music.dream.vn/api/v1/tracks/$trackId/download'));
+
+    final authDlRes = await http.post(
+      Uri.parse('$baseUrl/api/v1/library/downloads/$trackId/authorize'),
+      headers: {
+        'authorization': 'Bearer ${user.accessToken}',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'music.dream.vn',
+      },
+    );
+    expect(authDlRes.statusCode, 200);
+    final authDlData = (jsonDecode(authDlRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(authDlData['downloadUrl'], startsWith('https://music.dream.vn/api/v1/tracks/$trackId/download'));
+  });
 }

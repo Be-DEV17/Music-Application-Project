@@ -11,6 +11,10 @@ Future<void> main() async {
   final jwtSecret = env['JWT_SECRET'] ?? 'dream_dev_jwt_secret_2026';
   final storageDir = env['STORAGE_DIR'] ?? './storage/audio';
   final jamendoClientId = env['JAMENDO_CLIENT_ID'] ?? '';
+  final publicBaseUrl = env['PUBLIC_BASE_URL'] ?? '';
+  final corsAllowedOrigins = env['CORS_ALLOWED_ORIGINS'] ?? '*';
+  final tlsCertPath = (env['TLS_CERT_PATH'] ?? '').trim();
+  final tlsKeyPath = (env['TLS_KEY_PATH'] ?? '').trim();
 
   late final MusicRepository repository;
   if (dbDriver == 'postgres') {
@@ -32,11 +36,26 @@ Future<void> main() async {
     jwtService: jwtService,
     audioStorage: audioStorage,
     jamendoService: jamendoService,
+    publicBaseUrl: publicBaseUrl,
+    corsAllowedOrigins: corsAllowedOrigins,
   );
 
-  final server = await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
+  SecurityContext? securityContext;
+  if (tlsCertPath.isNotEmpty && tlsKeyPath.isNotEmpty) {
+    securityContext = SecurityContext()
+      ..useCertificateChain(tlsCertPath)
+      ..usePrivateKey(tlsKeyPath);
+  }
+
+  final server = await shelf_io.serve(
+    handler,
+    InternetAddress.anyIPv4,
+    port,
+    securityContext: securityContext,
+  );
+  final scheme = securityContext != null ? 'https' : 'http';
   print(
-    'Dream Music HTTP Server listening on http://${server.address.host}:${server.port} '
-    '(storage: $storageDir)',
+    'Dream Music Server listening on $scheme://${server.address.host}:${server.port} '
+    '(storage: $storageDir${publicBaseUrl.isNotEmpty ? ', publicBaseUrl: $publicBaseUrl' : ''})',
   );
 }

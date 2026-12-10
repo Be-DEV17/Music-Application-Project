@@ -9,32 +9,50 @@ class MiniPlayerBar extends StatelessWidget {
 
   final DreamAppController controller;
 
+  void _openFullPlayer(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      enableDrag: false,
+      backgroundColor: Colors.transparent,
+      builder: (_) => FullPlayerSheet(controller: controller),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final track = controller.currentTrack;
     if (track == null) return const SizedBox.shrink();
 
     final durationMs = track.durationMs > 0 ? track.durationMs : 180000;
+    var dragDy = 0.0;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      child: Material(
-        color: DreamColors.darkSurface,
-        borderRadius: BorderRadius.circular(20),
-        elevation: 8,
-        clipBehavior: Clip.antiAlias,
-        shadowColor: Colors.black.withValues(alpha: 0.3),
-        child: InkWell(
+      child: GestureDetector(
+        key: const Key('mini_player_drag_zone'),
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragStart: (_) => dragDy = 0.0,
+        onVerticalDragUpdate: (details) {
+          dragDy += details.delta.dy;
+        },
+        onVerticalDragEnd: (details) {
+          final v = details.primaryVelocity ?? 0;
+          if (dragDy < -24 || v < -200) {
+            _openFullPlayer(context);
+          }
+          dragDy = 0.0;
+        },
+        child: Material(
+          color: DreamColors.darkSurface,
           borderRadius: BorderRadius.circular(20),
-          onTap: () {
-            showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              backgroundColor: Colors.transparent,
-              builder: (_) => FullPlayerSheet(controller: controller),
-            );
-          },
-          child: Column(
+          elevation: 8,
+          clipBehavior: Clip.antiAlias,
+          shadowColor: Colors.black.withValues(alpha: 0.3),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: () => _openFullPlayer(context),
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
@@ -124,6 +142,7 @@ class MiniPlayerBar extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

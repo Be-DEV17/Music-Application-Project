@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:dream_music/main.dart';
+import 'package:dream_music/models/dream_models.dart';
 import 'package:dream_music/services/dream_api_client.dart';
 import 'package:dream_music/services/dream_audio_player.dart';
 import 'package:dream_music/services/dream_session_storage.dart';
@@ -521,7 +522,15 @@ http.Client _buildMockHttpClient({bool failExpiredJwt = false}) {
       });
     }
     if (path.endsWith('/lyrics')) {
-      return ok({'lines': const []});
+      return ok({
+        'lines': [
+          {'timeMs': 0, 'line': 'Dòng mở đầu Dream'},
+          {'timeMs': 10000, 'line': 'Giai điệu vang lên'},
+        ],
+      });
+    }
+    if (path.endsWith('/radio')) {
+      return ok({'items': hydratedTracks()});
     }
     return ok({});
   });
@@ -555,11 +564,29 @@ void main() {
     await tester.tap(find.byKey(const Key('auth_demo_login_btn')));
     await tester.pumpAndSettle();
 
-    // 2. Clean Discover screen shows zero sample tracks and upload CTA
-    expect(find.text('Chưa có bài nhạc nào.'), findsOneWidget);
-    expect(find.byKey(const Key('discover_upload_cta_btn')), findsOneWidget);
+    final discoverScrollable = find
+        .descendant(
+          of: find.byKey(const Key('discover_scroll_view')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    Future<void> scrollDiscoverTo(Finder target, {double delta = 260}) async {
+      await tester.scrollUntilVisible(
+        target,
+        delta,
+        scrollable: discoverScrollable,
+        maxScrolls: 15,
+      );
+      await tester.pumpAndSettle();
+    }
 
-    // 3. Upload a real audio file via controller & verify Discover sections (Recent, Genres, Recommended, Library)
+    // 2. Clean Discover screen shows upload CTA at top and zero sample tracks when scrolled
+    expect(find.byKey(const Key('discover_upload_cta_btn')), findsOneWidget);
+    await scrollDiscoverTo(find.text('Chưa có bài nhạc nào.'));
+    expect(find.text('Chưa có bài nhạc nào.'), findsOneWidget);
+
+    // 3. Verify rounded pill nav bar & upload track -> appears + plays
+    expect(find.byKey(const Key('rounded_bottom_nav_bar')), findsOneWidget);
     final uploaded = await controller.uploadTrackFile(
       bytes: [0x49, 0x44, 0x33, 0x03],
       filename: 'my_song.mp3',
@@ -570,19 +597,81 @@ void main() {
       visibility: 'private',
     );
     await tester.pumpAndSettle();
+    await scrollDiscoverTo(find.byKey(Key('discover_track_${uploaded.id}')));
     expect(find.byKey(Key('discover_track_${uploaded.id}')), findsOneWidget);
-    expect(find.byKey(const Key('discover_genres_list')), findsOneWidget);
 
-    await tester.ensureVisible(find.byKey(Key('discover_track_${uploaded.id}')));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(Key('discover_track_${uploaded.id}')));
     await tester.pumpAndSettle();
     expect(controller.isPlaying, isTrue);
+    await scrollDiscoverTo(find.byKey(const Key('discover_recent_carousel')), delta: -260);
     expect(find.byKey(const Key('discover_recent_carousel')), findsOneWidget);
     expect(find.byKey(Key('recent_track_${uploaded.id}')), findsOneWidget);
+    await scrollDiscoverTo(find.byKey(const Key('discover_genres_list')));
+    expect(find.byKey(const Key('discover_genres_list')), findsOneWidget);
+
+    // 3.1 Drag up MiniPlayerBar to open FullPlayerSheet, verify 5-button Shuffle/Repeat + Queue,
+    // drag up for Lyrics, drag down to collapse Lyrics, and drag down again to close player
+    await tester.drag(find.byKey(const Key('mini_player_drag_zone')), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('full_player_drag_surface')), findsOneWidget);
+    expect(find.byKey(const Key('player_shuffle_btn')), findsOneWidget);
+    expect(find.byKey(const Key('player_prev_btn')), findsOneWidget);
+    expect(find.byKey(const Key('player_play_pause_btn')), findsOneWidget);
+    expect(find.byKey(const Key('player_next_btn')), findsOneWidget);
+    expect(find.byKey(const Key('player_repeat_btn')), findsOneWidget);
+    expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
+
+    await tester.tap(find.byKey(const Key('player_shuffle_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.isShuffleEnabled, isTrue);
+    await tester.tap(find.byKey(const Key('player_shuffle_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.isShuffleEnabled, isFalse);
+
+    await tester.tap(find.byKey(const Key('player_repeat_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.repeatMode, DreamRepeatMode.all);
+    await tester.tap(find.byKey(const Key('player_repeat_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.repeatMode, DreamRepeatMode.one);
+    await tester.tap(find.byKey(const Key('player_repeat_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.repeatMode, DreamRepeatMode.off);
+
+    // Open Up Next Queue sheet
+    await tester.tap(find.byKey(const Key('player_queue_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('player_queue_sheet')), findsOneWidget);
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+
+    // Drag up to reveal Lyrics
+    await tester.drag(find.byKey(const Key('full_player_drag_surface')), const Offset(0, -160));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('expanded_lyrics_view')), findsOneWidget);
+    expect(find.text('Dòng mở đầu Dream'), findsOneWidget);
+
+    // Drag down to collapse Lyrics back to track detail
+    await tester.drag(find.byKey(const Key('player_drag_handle')), const Offset(0, 150));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('expanded_lyrics_view')), findsNothing);
+    expect(find.byKey(const Key('player_shuffle_btn')), findsOneWidget);
+
+    // Drag down again to dismiss FullPlayerSheet
+    await tester.drag(find.byKey(const Key('player_drag_handle')), const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('full_player_drag_surface')), findsNothing);
+
+    // 3.2 Open TrackActionSheet via more button
+    await scrollDiscoverTo(find.byKey(Key('track_more_${uploaded.id}')).last);
+    await tester.tap(find.byKey(Key('track_more_${uploaded.id}')).last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('action_play_next')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('action_play_next')));
+    await tester.pumpAndSettle();
 
     // 3a. Open Genre detail sheet on Discover
-    await tester.ensureVisible(find.byKey(const Key('discover_genre_indie-viet')));
+    await scrollDiscoverTo(find.byKey(const Key('discover_genre_indie-viet')), delta: -260);
     await tester.tap(find.byKey(const Key('discover_genre_indie-viet')));
     await tester.pumpAndSettle();
     expect(find.text('Phát hết'), findsOneWidget);
@@ -591,7 +680,7 @@ void main() {
 
     // 3b. Jamendo key input is hidden from Discover -> open Settings, toggle Dark Mode & connect Jamendo
     expect(find.byKey(const Key('jamendo_client_id_input')), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('discover_settings_btn')));
+    await scrollDiscoverTo(find.byKey(const Key('discover_settings_btn')), delta: -260);
     await tester.tap(find.byKey(const Key('discover_settings_btn')));
     await tester.pumpAndSettle();
 
@@ -608,8 +697,8 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
+    await scrollDiscoverTo(find.byKey(const Key('global_track_jam_1848357')));
     expect(find.byKey(const Key('global_track_jam_1848357')), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const Key('global_track_jam_1848357')));
     await tester.tap(find.byKey(const Key('global_track_jam_1848357')));
     await tester.pumpAndSettle();
     expect(
@@ -617,13 +706,11 @@ void main() {
       'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
     );
 
-    // 4. Library tab -> create playlist, add uploaded track, open Liked
+    // 4. Library tab -> switching tabs keeps tab widgets alive without destroying scroll state
     final epochsBeforeTabSwitch = List<int>.from(controller.tabRefreshEpochs);
     await tester.tap(find.text('Thư viện').last);
     await tester.pumpAndSettle();
-    for (var i = 0; i < controller.tabRefreshEpochs.length; i++) {
-      expect(controller.tabRefreshEpochs[i], greaterThan(epochsBeforeTabSwitch[i]));
-    }
+    expect(controller.tabRefreshEpochs, epochsBeforeTabSwitch);
     expect(find.byKey(Key('uploaded_track_${uploaded.id}')), findsOneWidget);
 
     // 4b. Search tab regression: typing query -> switch away -> return restores initial Search UI
@@ -719,12 +806,12 @@ void main() {
     );
     await tester.tap(
       find.descendant(
-        of: find.byType(BottomNavigationBar),
+        of: find.byKey(const Key('rounded_bottom_nav_bar')),
         matching: find.byIcon(Icons.home_outlined),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(Key('discover_track_${secondTrack.id}')));
+    await scrollDiscoverTo(find.byKey(Key('discover_track_${secondTrack.id}')), delta: -260);
     await tester.tap(find.byKey(Key('discover_track_${secondTrack.id}')));
     await tester.pumpAndSettle();
     await controller.syncActiveRoom();
@@ -735,7 +822,7 @@ void main() {
     // Return to Nghe chung -> explicit sync resumes room track, then leave room
     await tester.tap(
       find.descendant(
-        of: find.byType(BottomNavigationBar),
+        of: find.byKey(const Key('rounded_bottom_nav_bar')),
         matching: find.byIcon(Icons.groups_outlined),
       ),
     );
@@ -771,7 +858,7 @@ void main() {
     // Return to Cá nhân tab for Dream.plus QR & Account & Security & Logout
     await tester.tap(
       find.descendant(
-        of: find.byType(BottomNavigationBar),
+        of: find.byKey(const Key('rounded_bottom_nav_bar')),
         matching: find.byIcon(Icons.person_outline_rounded),
       ),
     );
@@ -886,6 +973,119 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 90));
     expect(controller.isPlaying, isFalse);
     expect(pauseCount, 1);
+  });
+
+  test('DreamAppController Shuffle, Repeat modes, completedStream auto-advance, and smart skipPrevious', () async {
+    final storage = MemoryDreamSessionStorage();
+    await storage.saveShuffleEnabled(true);
+    await storage.saveRepeatMode('all');
+
+    final api = DreamApiClient(
+      baseUrl: 'http://localhost:8080',
+      httpClient: _buildMockHttpClient(),
+    );
+    final player = NoopDreamAudioPlayer();
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: player,
+      sessionStorage: storage,
+    );
+    addTearDown(controller.dispose);
+
+    await controller.initialize();
+    expect(controller.isShuffleEnabled, isTrue);
+    expect(controller.repeatMode, DreamRepeatMode.all);
+
+    const t1 = DreamTrack(
+      id: 'trk_1',
+      title: 'Track One',
+      artistName: 'Artist A',
+      albumTitle: 'Album',
+      durationMs: 180000,
+      coverUrl: '',
+      genreSlug: 'indie-viet',
+      isLiked: false,
+      isDownloaded: false,
+    );
+    const t2 = DreamTrack(
+      id: 'trk_2',
+      title: 'Track Two',
+      artistName: 'Artist B',
+      albumTitle: 'Album',
+      durationMs: 180000,
+      coverUrl: '',
+      genreSlug: 'indie-viet',
+      isLiked: false,
+      isDownloaded: false,
+    );
+    const t3 = DreamTrack(
+      id: 'trk_3',
+      title: 'Track Three',
+      artistName: 'Artist C',
+      albumTitle: 'Album',
+      durationMs: 180000,
+      coverUrl: '',
+      genreSlug: 'indie-viet',
+      isLiked: false,
+      isDownloaded: false,
+    );
+
+    // Disable shuffle -> original order restored cleanly
+    await controller.playTrack(t1, newQueue: const [t1, t2, t3]);
+    expect(controller.queue.first.id, 'trk_1');
+    await controller.toggleShuffle();
+    expect(controller.isShuffleEnabled, isFalse);
+    expect(controller.queue.map((t) => t.id).toList(), ['trk_1', 'trk_2', 'trk_3']);
+
+    // Repeat All wraps from last track back to first on completion
+    await controller.playTrack(t3);
+    player.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentTrack?.id, 'trk_1');
+
+    // Repeat One stays on same track and seeks to 0 on completion
+    await controller.cycleRepeatMode(); // all -> one
+    expect(controller.repeatMode, DreamRepeatMode.one);
+    controller.positionMs = 95000;
+    player.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentTrack?.id, 'trk_1');
+    expect(controller.positionMs, 0);
+
+    // Repeat Off stops at end of queue
+    await controller.cycleRepeatMode(); // one -> off
+    expect(controller.repeatMode, DreamRepeatMode.off);
+    await controller.playTrack(t3);
+    player.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentTrack?.id, 'trk_3');
+    expect(controller.isPlaying, isFalse);
+
+    // Smart skipPrevious: >3s seeks to 0, <=3s moves to previous track
+    await controller.playTrack(t2);
+    controller.positionMs = 12000;
+    await controller.skipPrevious();
+    expect(controller.currentTrack?.id, 'trk_2');
+    expect(controller.positionMs, 0);
+    await controller.skipPrevious();
+    expect(controller.currentTrack?.id, 'trk_1');
+  });
+
+  test('DreamApiClient resolves relative URLs, upgrades same-host HTTP to HTTPS, and detects insecure public HTTP', () {
+    final httpsClient = DreamApiClient(baseUrl: 'https://music.dream.vn/');
+    expect(httpsClient.baseUrl, 'https://music.dream.vn');
+    expect(
+      httpsClient.resolveMediaUrl('/api/v1/tracks/trk_1/cover'),
+      'https://music.dream.vn/api/v1/tracks/trk_1/cover',
+    );
+    expect(
+      httpsClient.resolveMediaUrl('http://music.dream.vn:8080/api/v1/tracks/trk_1/audio'),
+      'https://music.dream.vn/api/v1/tracks/trk_1/audio',
+    );
+    expect(DreamApiClient.isInsecurePublicHttp('http://music.dream.vn'), isTrue);
+    expect(DreamApiClient.isInsecurePublicHttp('https://music.dream.vn'), isFalse);
+    expect(DreamApiClient.isInsecurePublicHttp('http://localhost:8080'), isFalse);
+    expect(DreamApiClient.isInsecurePublicHttp('http://192.168.1.10:8080'), isFalse);
   });
 }
 

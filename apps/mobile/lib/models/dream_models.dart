@@ -317,6 +317,7 @@ class DreamDiscoverData {
     this.recentlyPlayed = const [],
     this.recommendedTracks = const [],
     this.topDownloadedTracks = const [],
+    this.trendingPublicTracks = const [],
   });
 
   final List<DreamMood> moods;
@@ -326,6 +327,7 @@ class DreamDiscoverData {
   final List<DreamTrack> recentlyPlayed;
   final List<DreamTrack> recommendedTracks;
   final List<DreamTrack> topDownloadedTracks;
+  final List<DreamTrack> trendingPublicTracks;
 
   factory DreamDiscoverData.fromJson(Map<String, dynamic> json) {
     final heroRaw = json['heroMix'] as Map<String, dynamic>?;
@@ -352,6 +354,10 @@ class DreamDiscoverData {
           .map(DreamTrack.fromJson)
           .toList(),
       topDownloadedTracks: (json['topDownloadedTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      trendingPublicTracks: (json['trendingPublicTracks'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamTrack.fromJson)
           .toList(),

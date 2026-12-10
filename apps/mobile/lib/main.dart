@@ -78,26 +78,11 @@ class DreamHomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screens = [
-      KeyedSubtree(
-        key: ValueKey('tab_0_${controller.tabRefreshEpochs[0]}'),
-        child: DiscoverScreen(controller: controller),
-      ),
-      KeyedSubtree(
-        key: ValueKey('tab_1_${controller.tabRefreshEpochs[1]}'),
-        child: SearchScreen(controller: controller),
-      ),
-      KeyedSubtree(
-        key: ValueKey('tab_2_${controller.tabRefreshEpochs[2]}'),
-        child: ListenTogetherScreen(controller: controller),
-      ),
-      KeyedSubtree(
-        key: ValueKey('tab_3_${controller.tabRefreshEpochs[3]}'),
-        child: LibraryScreen(controller: controller),
-      ),
-      KeyedSubtree(
-        key: ValueKey('tab_4_${controller.tabRefreshEpochs[4]}'),
-        child: ProfileScreen(controller: controller),
-      ),
+      DiscoverScreen(controller: controller),
+      SearchScreen(controller: controller),
+      ListenTogetherScreen(controller: controller),
+      LibraryScreen(controller: controller),
+      ProfileScreen(controller: controller),
     ];
 
     final p = context.dream;
@@ -113,58 +98,73 @@ class DreamHomeShell extends StatelessWidget {
             left: 0,
             right: 0,
             bottom: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                MiniPlayerBar(controller: controller),
-                Container(
-                  decoration: BoxDecoration(
-                    color: p.navBarBg,
-                    border: Border(
-                      top: BorderSide(color: p.border.withValues(alpha: 0.9)),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  MiniPlayerBar(controller: controller),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                    child: Container(
+                      key: const Key('rounded_bottom_nav_bar'),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: p.navBarBg.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(32),
+                        border: Border.all(color: p.border.withValues(alpha: 0.9)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: p.isDark ? 0.35 : 0.1),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _RoundedNavItem(
+                            icon: Icons.home_outlined,
+                            activeIcon: Icons.home_rounded,
+                            label: 'Khám phá',
+                            selected: controller.currentTabIndex == 0,
+                            onTap: () => controller.setTab(0),
+                          ),
+                          _RoundedNavItem(
+                            icon: Icons.search_rounded,
+                            activeIcon: Icons.search_rounded,
+                            label: 'Tìm kiếm',
+                            selected: controller.currentTabIndex == 1,
+                            onTap: () => controller.setTab(1),
+                          ),
+                          _RoundedNavItem(
+                            icon: Icons.groups_outlined,
+                            activeIcon: Icons.groups_rounded,
+                            label: 'Nghe chung',
+                            selected: controller.currentTabIndex == 2,
+                            onTap: () => controller.setTab(2),
+                          ),
+                          _RoundedNavItem(
+                            icon: Icons.library_music_outlined,
+                            activeIcon: Icons.library_music_rounded,
+                            label: 'Thư viện',
+                            selected: controller.currentTabIndex == 3,
+                            onTap: () => controller.setTab(3),
+                          ),
+                          _RoundedNavItem(
+                            icon: Icons.person_outline_rounded,
+                            activeIcon: Icons.person_rounded,
+                            label: 'Cá nhân',
+                            selected: controller.currentTabIndex == 4,
+                            onTap: () => controller.setTab(4),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  child: BottomNavigationBar(
-                    currentIndex: controller.currentTabIndex,
-                    onTap: controller.setTab,
-                    type: BottomNavigationBarType.fixed,
-                    backgroundColor: p.navBarBg,
-                    elevation: 0,
-                    selectedItemColor: p.isDark ? DreamColors.lime : p.ink,
-                    unselectedItemColor: p.muted,
-                    selectedFontSize: 11,
-                    unselectedFontSize: 11,
-                    selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w800),
-                    items: const [
-                      BottomNavigationBarItem(
-                        icon: Icon(Icons.home_outlined),
-                        activeIcon: _NavActiveIcon(icon: Icons.home_rounded),
-                        label: 'Khám phá',
-                      ),
-                      BottomNavigationBarItem(
-                        icon: Icon(Icons.search_rounded),
-                        activeIcon: _NavActiveIcon(icon: Icons.search_rounded),
-                        label: 'Tìm kiếm',
-                      ),
-                      BottomNavigationBarItem(
-                        icon: Icon(Icons.groups_outlined),
-                        activeIcon: _NavActiveIcon(icon: Icons.groups_rounded),
-                        label: 'Nghe chung',
-                      ),
-                      BottomNavigationBarItem(
-                        icon: Icon(Icons.library_music_outlined),
-                        activeIcon: _NavActiveIcon(icon: Icons.library_music_rounded),
-                        label: 'Thư viện',
-                      ),
-                      BottomNavigationBarItem(
-                        icon: Icon(Icons.person_outline_rounded),
-                        activeIcon: _NavActiveIcon(icon: Icons.person_rounded),
-                        label: 'Cá nhân',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -187,23 +187,63 @@ class _DreamRefreshNavigatorObserver extends NavigatorObserver {
   }
 }
 
-class _NavActiveIcon extends StatelessWidget {
-  const _NavActiveIcon({required this.icon});
+class _RoundedNavItem extends StatelessWidget {
+  const _RoundedNavItem({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = context.dream.isDark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      decoration: BoxDecoration(
-        color: isDark
-            ? DreamColors.lime.withValues(alpha: 0.16)
-            : DreamColors.lime.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(14),
+    final p = context.dream;
+    final activeBg = p.isDark
+        ? DreamColors.lime.withValues(alpha: 0.2)
+        : DreamColors.lime.withValues(alpha: 0.52);
+    final activeFg = p.isDark ? DreamColors.lime : DreamColors.ink;
+
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          decoration: BoxDecoration(
+            color: selected ? activeBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                selected ? activeIcon : icon,
+                size: 21,
+                color: selected ? activeFg : p.muted,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected ? activeFg : p.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      child: Icon(icon),
     );
   }
 }

@@ -4,11 +4,53 @@ import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import 'music_repository.dart';
 
+class _DiscoverCacheEntry {
+  const _DiscoverCacheEntry({
+    required this.payload,
+    required this.expiresAt,
+  });
+
+  final DiscoverPayload payload;
+  final DateTime expiresAt;
+}
+
 /// PostgreSQL-backed implementation of [MusicRepository] using `package:postgres`.
 class PostgresMusicRepository implements MusicRepository {
   PostgresMusicRepository(this._pool);
 
   final Pool _pool;
+  final Map<String, _DiscoverCacheEntry> _discoverCache = <String, _DiscoverCacheEntry>{};
+  static const Duration _discoverCacheTtl = Duration(seconds: 20);
+  static const int _maxDiscoverCacheEntries = 100;
+
+  void _invalidateDiscoverCache({String? userId, bool clearAll = false}) {
+    if (clearAll || userId == null || userId.isEmpty) {
+      _discoverCache.clear();
+      return;
+    }
+    final prefix = '$userId|';
+    _discoverCache.removeWhere((k, _) => k.startsWith(prefix));
+  }
+
+  List<TrackItem> _diversifyByArtist(List<TrackItem> ranked) {
+    if (ranked.length <= 2) return ranked;
+    final remaining = [...ranked];
+    final result = <TrackItem>[];
+    String? lastArtist;
+    while (remaining.isNotEmpty) {
+      var pickIdx = 0;
+      if (lastArtist != null) {
+        final altIdx = remaining.indexWhere((t) => t.artistName != lastArtist);
+        if (altIdx != -1) {
+          pickIdx = altIdx;
+        }
+      }
+      final picked = remaining.removeAt(pickIdx);
+      result.add(picked);
+      lastArtist = picked.artistName;
+    }
+    return result;
+  }
 
   static Future<PostgresMusicRepository> connect(String databaseUrl) async {
     final uri = Uri.parse(databaseUrl);
@@ -79,7 +121,34 @@ class PostgresMusicRepository implements MusicRepository {
       'ALTER TABLE tracks ADD COLUMN IF NOT EXISTS download_count INT NOT NULL DEFAULT 0',
     );
     await _pool.execute(
+      'ALTER TABLE tracks ADD COLUMN IF NOT EXISTS skip_count INT NOT NULL DEFAULT 0',
+    );
+    await _pool.execute(
+      "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'upload'",
+    );
+    await _pool.execute(
+      "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS external_stream_url TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
       'ALTER TABLE user_downloads ADD COLUMN IF NOT EXISTS download_count INT NOT NULL DEFAULT 1',
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS track_reports (
+        id TEXT PRIMARY KEY,
+        track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_listening_history_user_time ON listening_history (user_id, played_at DESC)',
+    );
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tracks_public_genre_created ON tracks (visibility, genre_slug, created_at DESC)',
+    );
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_user_downloads_user_count ON user_downloads (user_id, download_count DESC)',
     );
     await _pool.execute('''
       CREATE TABLE IF NOT EXISTS notifications (
@@ -603,9 +672,72 @@ class PostgresMusicRepository implements MusicRepository {
     required String userId,
     required String moodSlug,
   }) async {
-    final moodRows = await _pool.execute(
-      "SELECT id, slug, name FROM moods_genres WHERE kind = 'mood' ORDER BY sort_order ASC",
-    );
+    final nowUtc = DateTime.now().toUtc();
+    final cacheKey = '$userId|$moodSlug';
+    final cached = _discoverCache[cacheKey];
+    if (cached != null && nowUtc.isBefore(cached.expiresAt)) {
+      return cached.payload;
+    }
+
+    if (userId.isEmpty) {
+      final results = await Future.wait<dynamic>([
+        _pool.execute(
+          "SELECT id, slug, name FROM moods_genres WHERE kind = 'mood' ORDER BY sort_order ASC",
+        ),
+        getTasteMatches(userId: userId, moodSlug: moodSlug),
+      ]);
+      final moodRows = results[0] as Result;
+      final tasteMatches = results[1] as List<PlaylistItem>;
+      final moods = moodRows.map((r) {
+        final m = r.toColumnMap();
+        final slug = m['slug'] as String;
+        return MoodChip(
+          id: m['id'] as String,
+          slug: slug,
+          label: m['name'] as String,
+          active: slug == moodSlug,
+        );
+      }).toList();
+      final payload = DiscoverPayload(
+        moods: moods,
+        heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
+        tasteMatches: tasteMatches,
+        featuredTracks: const <TrackItem>[],
+      );
+      _putDiscoverCache(cacheKey, payload, nowUtc);
+      return payload;
+    }
+
+    // Run all 5 read queries in parallel and query `tracks` only ONCE.
+    final results = await Future.wait<dynamic>([
+      _pool.execute(
+        "SELECT id, slug, name FROM moods_genres WHERE kind = 'mood' ORDER BY sort_order ASC",
+      ),
+      getTasteMatches(userId: userId, moodSlug: moodSlug),
+      _queryTracks(viewerUserId: userId),
+      _pool.execute(
+        Sql.named('''
+          SELECT track_id, MAX(played_at) AS last_played
+          FROM listening_history
+          WHERE user_id = @userId
+          GROUP BY track_id
+          ORDER BY last_played DESC
+          LIMIT 12
+        '''),
+        parameters: {'userId': userId},
+      ),
+      _pool.execute(
+        Sql.named('SELECT track_id, download_count FROM user_downloads WHERE user_id = @userId'),
+        parameters: {'userId': userId},
+      ),
+    ]);
+
+    final moodRows = results[0] as Result;
+    final tasteMatches = results[1] as List<PlaylistItem>;
+    final allVisibleTracks = results[2] as List<TrackItem>;
+    final recentRows = results[3] as Result;
+    final dlRows = results[4] as Result;
+
     final moods = moodRows.map((r) {
       final m = r.toColumnMap();
       final slug = m['slug'] as String;
@@ -617,47 +749,13 @@ class PostgresMusicRepository implements MusicRepository {
       );
     }).toList();
 
-    final tasteMatches = await getTasteMatches(userId: userId, moodSlug: moodSlug);
-    final tracks = userId.isEmpty
-        ? const <TrackItem>[]
-        : await _queryTracks(
-            viewerUserId: userId,
-            onlyOwnedBy: userId,
-            moodFilter: moodSlug,
-          );
+    bool matchesMood(TrackItem t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug);
 
-    if (userId.isEmpty) {
-      return DiscoverPayload(
-        moods: moods,
-        heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
-        tasteMatches: tasteMatches,
-        featuredTracks: tracks,
-      );
-    }
-
-    final visibleTracks = await _queryTracks(
-      viewerUserId: userId,
-      moodFilter: moodSlug,
-    );
-    final visibleById = {for (final t in visibleTracks) t.id: t};
+    final allVisibleById = {for (final t in allVisibleTracks) t.id: t};
+    final visibleMoodTracks = allVisibleTracks.where(matchesMood).toList();
+    final tracks = visibleMoodTracks.where((t) => t.ownerUserId == userId).toList();
 
     // 1. Recently played for this user
-    final recentRows = await _pool.execute(
-      Sql.named('''
-        SELECT track_id, MAX(played_at) AS last_played
-        FROM listening_history
-        WHERE user_id = @userId
-        GROUP BY track_id
-        ORDER BY last_played DESC
-        LIMIT 12
-      '''),
-      parameters: {'userId': userId},
-    );
-    final allVisibleById = visibleById.isNotEmpty && moodSlug == 'for_you'
-        ? visibleById
-        : {
-            for (final t in await _queryTracks(viewerUserId: userId)) t.id: t,
-          };
     final recentlyPlayed = <TrackItem>[];
     for (final r in recentRows) {
       final tid = r.toColumnMap()['track_id'] as String;
@@ -665,11 +763,7 @@ class PostgresMusicRepository implements MusicRepository {
       if (item != null) recentlyPlayed.add(item);
     }
 
-    // 2. Per-user download counts + preference signals for recommendations
-    final dlRows = await _pool.execute(
-      Sql.named('SELECT track_id, download_count FROM user_downloads WHERE user_id = @userId'),
-      parameters: {'userId': userId},
-    );
+    // 2. Per-user download counts + preference signals for Scoring v2
     final userDownloadCounts = <String, int>{};
     for (final r in dlRows) {
       final m = r.toColumnMap();
@@ -679,7 +773,7 @@ class PostgresMusicRepository implements MusicRepository {
 
     final genreWeights = <String, int>{};
     final artistWeights = <String, int>{};
-    for (final t in allVisibleById.values) {
+    for (final t in allVisibleTracks) {
       if (t.isLiked) {
         genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 5;
         artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 4;
@@ -694,19 +788,29 @@ class PostgresMusicRepository implements MusicRepository {
       artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 2;
     }
 
-    final recommendedTracks = [...visibleTracks]
+    final sortedRecommended = [...visibleMoodTracks]
       ..sort((a, b) {
+        int freshness(TrackItem t) {
+          final dt = DateTime.tryParse(t.createdAt);
+          if (dt == null) return 0;
+          final ageDays = nowUtc.difference(dt.toUtc()).inDays;
+          return ageDays <= 7 ? 4 : (ageDays <= 30 ? 2 : 0);
+        }
+
         int score(TrackItem t) =>
             (genreWeights[t.genreSlug] ?? 0) +
             (artistWeights[t.artistName] ?? 0) +
             (t.isLiked ? 3 : 0) +
             (t.isDownloaded ? 2 : 0) +
             t.downloadCount +
-            t.playCount;
+            t.playCount +
+            freshness(t) -
+            (t.skipCount * 3);
         return score(b).compareTo(score(a));
       });
+    final recommendedTracks = _diversifyByArtist(sortedRecommended);
 
-    final topDownloadedTracks = allVisibleById.values
+    final topDownloadedTracks = allVisibleTracks
         .where((t) => (userDownloadCounts[t.id] ?? 0) > 0 || t.downloadCount > 0)
         .toList()
       ..sort((a, b) {
@@ -715,7 +819,13 @@ class PostgresMusicRepository implements MusicRepository {
         return bScore.compareTo(aScore);
       });
 
-    return DiscoverPayload(
+    final trendingPublicTracks = allVisibleTracks
+        .where((t) => t.visibility == 'public')
+        .toList()
+      ..sort((a, b) => (b.playCount + b.downloadCount * 2 - b.skipCount)
+          .compareTo(a.playCount + a.downloadCount * 2 - a.skipCount));
+
+    final payload = DiscoverPayload(
       moods: moods,
       heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
       tasteMatches: tasteMatches,
@@ -723,6 +833,19 @@ class PostgresMusicRepository implements MusicRepository {
       recentlyPlayed: recentlyPlayed,
       recommendedTracks: recommendedTracks.take(12).toList(),
       topDownloadedTracks: topDownloadedTracks.take(12).toList(),
+      trendingPublicTracks: trendingPublicTracks.take(12).toList(),
+    );
+    _putDiscoverCache(cacheKey, payload, nowUtc);
+    return payload;
+  }
+
+  void _putDiscoverCache(String key, DiscoverPayload payload, DateTime nowUtc) {
+    if (_discoverCache.length >= _maxDiscoverCacheEntries) {
+      _discoverCache.remove(_discoverCache.keys.first);
+    }
+    _discoverCache[key] = _DiscoverCacheEntry(
+      payload: payload,
+      expiresAt: nowUtc.add(_discoverCacheTtl),
     );
   }
 
@@ -1033,19 +1156,24 @@ class PostgresMusicRepository implements MusicRepository {
     required String visibility,
     required String genreSlug,
     required List<String> moodTags,
+    String? coverUrl,
+    List<LyricLine> lyrics = const [],
   }) async {
-    final coverUrl = 'https://picsum.photos/seed/$trackId/400/400';
+    final effectiveCover = (coverUrl != null && coverUrl.trim().isNotEmpty)
+        ? coverUrl.trim()
+        : 'https://picsum.photos/seed/$trackId/400/400';
+    final lyricsJson = jsonEncode(lyrics.map((l) => l.toJson()).toList());
     await _pool.execute(
       Sql.named('''
         INSERT INTO tracks (
           id, owner_user_id, title, artist_name, album_title, duration_ms,
           audio_path, original_filename, mime_type, file_size_bytes, visibility,
-          cover_url, mood_tags, genre_slug
+          cover_url, lyrics_synced, mood_tags, genre_slug
         )
         VALUES (
           @id, @ownerId, @title, @artistName, @albumTitle, @durationMs,
           @filePath, @origName, @mimeType, @sizeBytes, @visibility,
-          @coverUrl, @moodTags, @genreSlug
+          @coverUrl, @lyrics::jsonb, @moodTags, @genreSlug
         )
       '''),
       parameters: {
@@ -1060,10 +1188,15 @@ class PostgresMusicRepository implements MusicRepository {
         'mimeType': mimeType,
         'sizeBytes': fileSizeBytes,
         'visibility': visibility,
-        'coverUrl': coverUrl,
+        'coverUrl': effectiveCover,
+        'lyrics': lyricsJson,
         'moodTags': moodTags,
         'genreSlug': genreSlug,
       },
+    );
+    _invalidateDiscoverCache(
+      userId: ownerUserId,
+      clearAll: visibility == 'public',
     );
     return (await getTrack(ownerUserId, trackId))!;
   }
@@ -1077,6 +1210,8 @@ class PostgresMusicRepository implements MusicRepository {
     String? albumTitle,
     String? visibility,
     String? genreSlug,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   }) async {
     final existing = await _pool.execute(
       Sql.named('SELECT owner_user_id FROM tracks WHERE id = @id LIMIT 1'),
@@ -1086,6 +1221,9 @@ class PostgresMusicRepository implements MusicRepository {
     if (existing.first.toColumnMap()['owner_user_id'] != userId) {
       return const TrackMutationResult(status: MutationStatus.forbidden);
     }
+    final lyricsJson = lyrics != null
+        ? jsonEncode(lyrics.map((l) => l.toJson()).toList())
+        : null;
     await _pool.execute(
       Sql.named('''
         UPDATE tracks
@@ -1093,7 +1231,9 @@ class PostgresMusicRepository implements MusicRepository {
             artist_name = COALESCE(@artistName, artist_name),
             album_title = COALESCE(@albumTitle, album_title),
             visibility = COALESCE(@visibility, visibility),
-            genre_slug = COALESCE(@genreSlug, genre_slug)
+            genre_slug = COALESCE(@genreSlug, genre_slug),
+            cover_url = COALESCE(@coverUrl, cover_url),
+            lyrics_synced = COALESCE(@lyrics::jsonb, lyrics_synced)
         WHERE id = @id
       '''),
       parameters: {
@@ -1103,8 +1243,11 @@ class PostgresMusicRepository implements MusicRepository {
         'albumTitle': albumTitle?.trim(),
         'visibility': visibility,
         'genreSlug': genreSlug,
+        'coverUrl': coverUrl?.trim(),
+        'lyrics': lyricsJson,
       },
     );
+    _invalidateDiscoverCache(clearAll: true);
     return TrackMutationResult(
       status: MutationStatus.ok,
       track: await getTrack(userId, trackId),
@@ -1130,6 +1273,7 @@ class PostgresMusicRepository implements MusicRepository {
       Sql.named('DELETE FROM tracks WHERE id = @id AND owner_user_id = @userId'),
       parameters: {'id': trackId, 'userId': userId},
     );
+    _invalidateDiscoverCache(clearAll: true);
     return TrackMutationResult(status: MutationStatus.ok, track: existing);
   }
 
@@ -1144,14 +1288,63 @@ class PostgresMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<List<TrackItem>> getRadioTracks({
+    required String userId,
+    required String seedTrackId,
+    int limit = 15,
+  }) async {
+    final seed = await getTrack(userId, seedTrackId);
+    final visible = await _queryTracks(viewerUserId: userId);
+    if (visible.isEmpty) return const [];
+    visible.sort((a, b) {
+      int score(TrackItem t) {
+        if (t.id == seedTrackId) return 1000;
+        var s = t.playCount + t.downloadCount;
+        if (seed != null) {
+          if (t.genreSlug == seed.genreSlug) s += 20;
+          if (t.artistName == seed.artistName) s += 15;
+        }
+        return s;
+      }
+      return score(b).compareTo(score(a));
+    });
+    return visible.take(limit).toList();
+  }
+
+  @override
+  Future<void> reportTrack({
+    required String userId,
+    required String trackId,
+    required String reason,
+  }) async {
+    final id = 'rep_${DateTime.now().microsecondsSinceEpoch}';
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO track_reports (id, track_id, user_id, reason)
+        VALUES (@id, @trackId, @userId, @reason)
+      '''),
+      parameters: {'id': id, 'trackId': trackId, 'userId': userId, 'reason': reason},
+    );
+  }
+
+  @override
   Future<void> recordPlayEvent({
     required String userId,
     required String trackId,
     required int playedMs,
     required String source,
+    bool skipped = false,
   }) async {
     final track = await getTrack(userId, trackId);
     if (track == null) return;
+    if (skipped) {
+      await _pool.execute(
+        Sql.named('UPDATE tracks SET skip_count = skip_count + 1 WHERE id = @trackId'),
+        parameters: {'trackId': trackId},
+      );
+      _invalidateDiscoverCache(userId: userId, clearAll: track.visibility == 'public');
+      return;
+    }
     await _pool.execute(
       Sql.named('''
         INSERT INTO listening_history (user_id, track_id, played_ms, source)
@@ -1170,6 +1363,7 @@ class PostgresMusicRepository implements MusicRepository {
         parameters: {'trackId': trackId},
       );
     }
+    _invalidateDiscoverCache(userId: userId);
   }
 
   @override
@@ -1440,6 +1634,7 @@ class PostgresMusicRepository implements MusicRepository {
         parameters: {'userId': userId, 'trackId': trackId},
       );
     }
+    _invalidateDiscoverCache(userId: userId);
     return true;
   }
 
@@ -1477,6 +1672,7 @@ class PostgresMusicRepository implements MusicRepository {
         parameters: {'userId': userId, 'trackId': trackId},
       );
     }
+    _invalidateDiscoverCache(userId: userId, clearAll: track.visibility == 'public');
     return true;
   }
 
@@ -1721,7 +1917,7 @@ class PostgresMusicRepository implements MusicRepository {
         SELECT t.id, COALESCE(t.owner_user_id, '') AS owner_user_id,
                t.title, t.duration_ms, t.audio_path, t.original_filename,
                t.mime_type, t.file_size_bytes, t.visibility, t.created_at,
-               t.cover_url, t.lyrics_synced, t.play_count, COALESCE(t.download_count, 0) AS download_count, t.mood_tags, t.genre_slug,
+               t.cover_url, t.lyrics_synced, t.play_count, COALESCE(t.download_count, 0) AS download_count, COALESCE(t.skip_count, 0) AS skip_count, t.mood_tags, t.genre_slug,
                COALESCE(t.album_id, '') AS album_id,
                COALESCE(a.id, 'art_user') AS artist_id,
                COALESCE(a.name, t.artist_name) AS artist_name,
@@ -1783,6 +1979,7 @@ class PostgresMusicRepository implements MusicRepository {
         moodTags: (m['mood_tags'] as List?)?.cast<String>() ?? const ['for_you'],
         playCount: (m['play_count'] as num).toInt(),
         downloadCount: (m['download_count'] as num? ?? 0).toInt(),
+        skipCount: (m['skip_count'] as num? ?? 0).toInt(),
         isLiked: m['is_liked'] as bool? ?? false,
         isDownloaded: m['is_downloaded'] as bool? ?? false,
         lyrics: _parseLyrics(m['lyrics_synced']),

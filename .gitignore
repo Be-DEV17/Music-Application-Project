@@ -8,5 +8,6 @@ build/
 .idea/
 .vscode/
 .env
+*.crt
 *.log
 coverage/

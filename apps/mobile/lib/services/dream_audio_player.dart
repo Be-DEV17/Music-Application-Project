@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
@@ -8,6 +10,7 @@ abstract class DreamAudioPlayer {
   Stream<Duration> get positionStream;
   Stream<Duration?> get durationStream;
   Stream<bool> get playingStream;
+  Stream<void> get completedStream;
 
   Future<void> setUrlAndPlay(
     String url, {
@@ -61,6 +64,11 @@ class RealDreamAudioPlayer implements DreamAudioPlayer {
   Stream<bool> get playingStream => _player.playingStream;
 
   @override
+  Stream<void> get completedStream => _player.processingStateStream
+      .where((state) => state == ProcessingState.completed)
+      .map((_) {});
+
+  @override
   Future<void> setUrlAndPlay(
     String url, {
     String? trackId,
@@ -108,6 +116,16 @@ class RealDreamAudioPlayer implements DreamAudioPlayer {
 }
 
 class NoopDreamAudioPlayer implements DreamAudioPlayer {
+  final StreamController<void> _completedController =
+      StreamController<void>.broadcast();
+
+  @visibleForTesting
+  void emitCompleted() {
+    if (!_completedController.isClosed) {
+      _completedController.add(null);
+    }
+  }
+
   @override
   Stream<Duration> get positionStream => const Stream.empty();
 
@@ -116,6 +134,9 @@ class NoopDreamAudioPlayer implements DreamAudioPlayer {
 
   @override
   Stream<bool> get playingStream => const Stream.empty();
+
+  @override
+  Stream<void> get completedStream => _completedController.stream;
 
   @override
   Future<void> setUrlAndPlay(
@@ -140,5 +161,7 @@ class NoopDreamAudioPlayer implements DreamAudioPlayer {
   Future<void> stop() async {}
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    await _completedController.close();
+  }
 }

@@ -8,12 +8,14 @@ import 'routes/api_router.dart';
 import 'services/jamendo_catalog_service.dart';
 import 'storage/audio_file_storage.dart';
 
-/// Creates the Shelf HTTP pipeline with CORS, JSON error recovery, and API routes.
+/// Creates the Shelf HTTP pipeline with CORS, security headers, JSON error recovery, and API routes.
 Handler createDreamServerHandler({
   required MusicRepository repository,
   required JwtService jwtService,
   AudioFileStorage? audioStorage,
   JamendoCatalogService? jamendoService,
+  String? publicBaseUrl,
+  String corsAllowedOrigins = '*',
 }) {
   final storage = audioStorage ??
       LocalAudioFileStorage(
@@ -25,7 +27,36 @@ Handler createDreamServerHandler({
     jwtService: jwtService,
     audioStorage: storage,
     jamendoService: jamendo,
+    publicBaseUrl: publicBaseUrl,
   );
+
+  final allowedSet = corsAllowedOrigins
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toSet();
+  final useWildcardCors = allowedSet.isEmpty || allowedSet.contains('*');
+
+  final corsMiddleware = useWildcardCors
+      ? corsHeaders()
+      : corsHeaders(
+          originChecker: (origin) => allowedSet.contains(origin),
+        );
+
+  Handler securityHeadersMiddleware(Handler innerHandler) {
+    return (Request req) async {
+      final res = await innerHandler(req);
+      final forwardedProto = req.headers['x-forwarded-proto']?.split(',').first.trim().toLowerCase();
+      final isHttps = forwardedProto == 'https' || req.requestedUri.scheme == 'https';
+      return res.change(
+        headers: {
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'strict-origin-when-cross-origin',
+          if (isHttps) 'strict-transport-security': 'max-age=31536000; includeSubDomains',
+        },
+      );
+    };
+  }
 
   final errorMiddleware = createMiddleware(
     errorHandler: (Object error, StackTrace stackTrace) {
@@ -41,7 +72,8 @@ Handler createDreamServerHandler({
   );
 
   return const Pipeline()
-      .addMiddleware(corsHeaders())
+      .addMiddleware(corsMiddleware)
+      .addMiddleware(securityHeadersMiddleware)
       .addMiddleware(errorMiddleware)
       .addHandler(apiRouter.router.call);
 }
