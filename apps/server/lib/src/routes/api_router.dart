@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:mime/mime.dart';
@@ -8,7 +9,11 @@ import '../auth/jwt_service.dart';
 import '../billing/dream_plans.dart';
 import '../models/music_models.dart';
 import '../repositories/music_repository.dart';
+import '../services/audius_catalog_service.dart';
+import '../services/deezer_itunes_catalog_service.dart';
+import '../services/embedded_metadata_service.dart';
 import '../services/jamendo_catalog_service.dart';
+import '../services/spotify_catalog_service.dart';
 import '../storage/audio_file_storage.dart';
 
 class _InvalidJsonException implements Exception {
@@ -22,18 +27,31 @@ class ApiRouter {
     required JwtService jwtService,
     required AudioFileStorage audioStorage,
     JamendoCatalogService? jamendoService,
+    SpotifyCatalogService? spotifyService,
+    AudiusCatalogService? audiusService,
+    DeezerItunesCatalogService? chartService,
     String? publicBaseUrl,
+    String? releasesDir,
   })  : _repo = repository,
         _jwt = jwtService,
         _storage = audioStorage,
         _jamendo = jamendoService ?? JamendoCatalogService(),
-        _publicBaseUrl = (publicBaseUrl ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+        _spotify = spotifyService ?? SpotifyCatalogService(),
+        _audius = audiusService ?? AudiusCatalogService(),
+        _charts = chartService ?? DeezerItunesCatalogService(),
+        _publicBaseUrl = (publicBaseUrl ?? '').trim().replaceAll(RegExp(r'/+$'), ''),
+        _releasesDir = (releasesDir ?? './dist').trim();
 
   final MusicRepository _repo;
   final JwtService _jwt;
   final AudioFileStorage _storage;
   final JamendoCatalogService _jamendo;
+  final SpotifyCatalogService _spotify;
+  final AudiusCatalogService _audius;
+  final DeezerItunesCatalogService _charts;
+  final EmbeddedMetadataService _embeddedMeta = const EmbeddedMetadataService();
   final String _publicBaseUrl;
+  final String _releasesDir;
   int _trackSeq = 100;
 
   /// Resolves the public scheme+host so URLs stay HTTPS behind a TLS reverse proxy.
@@ -57,6 +75,8 @@ class ApiRouter {
     r.get('/health', (Request req) {
       return _ok({'status': 'ok', 'service': 'dream-music-server'});
     });
+    r.get('/api/v1/app/android-info', _getAndroidAppInfo);
+    r.get('/api/v1/app/android.apk', _downloadAndroidApk);
 
     // --- Auth & Sessions ---
     r.post('/api/v1/auth/register', _register);
@@ -72,6 +92,14 @@ class ApiRouter {
     r.patch('/api/v1/users/me/password', _changePassword);
     r.get('/api/v1/users/me/settings', _getSettings);
     r.patch('/api/v1/users/me/settings', _updateSettings);
+    r.get('/api/v1/users/me/insights', _getUserInsights);
+    r.get('/api/v1/users/me/wallpapers', _getUserWallpapers);
+    r.post('/api/v1/users/me/wallpapers', _uploadUserWallpaper);
+    r.patch('/api/v1/users/me/wallpapers/settings', _updateWallpaperSettings);
+    r.patch('/api/v1/users/me/wallpapers/<wallpaperId>', _renameUserWallpaper);
+    r.delete('/api/v1/users/me/wallpapers/<wallpaperId>', _deleteUserWallpaper);
+    r.delete('/api/v1/users/me/wallpapers', _clearUserWallpapers);
+    r.get('/api/v1/wallpapers/<wallpaperId>/media', _serveWallpaperMedia);
     r.get('/api/v1/users/<targetUserId>/profile', _getPublicUserProfile);
 
     // --- Subscriptions (Dream.plus & QR Payment) ---
@@ -89,6 +117,9 @@ class ApiRouter {
     r.get('/api/v1/discover/for-you', _getForYou);
     r.get('/api/v1/catalog/global', _getGlobalCatalog);
     r.post('/api/v1/catalog/global/config', _configureGlobalCatalog);
+    r.get('/api/v1/catalog/spotify', _getSpotifyCatalog);
+    r.get('/api/v1/catalog/audius', _getAudiusCatalog);
+    r.get('/api/v1/catalog/charts', _getChartsCatalog);
     r.get('/api/v1/notifications', _getNotifications);
     r.patch('/api/v1/notifications/read', _markNotificationsRead);
 
@@ -201,6 +232,63 @@ class ApiRouter {
     } on _InvalidJsonException {
       return _error(400, 'INVALID_JSON', 'Payload JSON không hợp lệ.');
     }
+  }
+
+  File _androidApkFile() =>
+      File('$_releasesDir${Platform.pathSeparator}dream-music.apk');
+
+  Future<Response> _getAndroidAppInfo(Request req) async {
+    final file = _androidApkFile();
+    if (!await file.exists()) {
+      return _ok({
+        'available': false,
+        'filename': 'dream-music.apk',
+        'sizeBytes': 0,
+        'updatedAt': '',
+        'downloadUrl': '',
+      });
+    }
+    final stat = await file.stat();
+    if (stat.size <= 0) {
+      return _ok({
+        'available': false,
+        'filename': 'dream-music.apk',
+        'sizeBytes': 0,
+        'updatedAt': '',
+        'downloadUrl': '',
+      });
+    }
+    return _ok({
+      'available': true,
+      'filename': 'dream-music.apk',
+      'sizeBytes': stat.size,
+      'updatedAt': stat.modified.toUtc().toIso8601String(),
+      'downloadUrl': '${_publicOrigin(req)}/api/v1/app/android.apk',
+    });
+  }
+
+  Future<Response> _downloadAndroidApk(Request req) async {
+    final file = _androidApkFile();
+    if (!await file.exists()) {
+      return _error(
+        404,
+        'APK_NOT_FOUND',
+        'Chưa có file cài đặt Android (.apk) trên máy chủ.',
+      );
+    }
+    final length = await file.length();
+    if (length <= 0) {
+      return _error(404, 'APK_NOT_FOUND', 'File APK không hợp lệ.');
+    }
+    return Response.ok(
+      file.openRead(),
+      headers: {
+        'content-type': 'application/vnd.android.package-archive',
+        'content-length': '$length',
+        'content-disposition': 'attachment; filename="dream-music.apk"',
+        'cache-control': 'no-cache',
+      },
+    );
   }
 
   Future<Response> _register(Request req) => _withJson(req, (body) async {
@@ -575,15 +663,194 @@ class ApiRouter {
     });
   }
 
+  Future<List<TrackItem>> _syncAndMergeSpotify({
+    String query = '',
+    String genre = 'all',
+    String? market,
+    int limit = 10,
+  }) async {
+    final merged = <String, TrackItem>{};
+    if (_spotify.isConfigured) {
+      final live = await _spotify.fetchTracks(
+        query: query,
+        genre: genre,
+        market: market,
+        limit: limit,
+      );
+      if (live.tracks.isNotEmpty) {
+        try {
+          await _repo.upsertExternalTracks(live.tracks);
+        } catch (_) {}
+        for (final t in live.tracks) {
+          merged[t.id] = t;
+        }
+      }
+    }
+    try {
+      final dbCached = query.trim().isNotEmpty
+          ? await _repo.searchExternalTracks(
+              query: query,
+              sourceType: 'spotify',
+              genreSlug: genre == 'all' ? null : genre,
+              limit: limit,
+            )
+          : await _repo.getExternalTracks(
+              sourceType: 'spotify',
+              genreSlug: genre == 'all' ? null : genre,
+              limit: limit,
+            );
+      for (final t in dbCached) {
+        merged.putIfAbsent(t.id, () => t);
+      }
+    } catch (_) {}
+    return merged.values.take(limit.clamp(1, 20)).toList();
+  }
+
+  Future<List<TrackItem>> _syncAndMergeAudius({
+    String query = '',
+    String genre = 'all',
+    int limit = 15,
+  }) async {
+    final merged = <String, TrackItem>{};
+    final live = await _audius.fetchTracks(
+      query: query,
+      genre: genre,
+      limit: limit,
+    );
+    if (live.tracks.isNotEmpty) {
+      try {
+        await _repo.upsertExternalTracks(live.tracks);
+      } catch (_) {}
+      for (final t in live.tracks) {
+        merged[t.id] = t;
+      }
+    }
+    try {
+      final dbCached = query.trim().isNotEmpty
+          ? await _repo.searchExternalTracks(
+              query: query,
+              sourceType: 'audius',
+              genreSlug: genre == 'all' || genre == 'trending' ? null : genre,
+              limit: limit,
+            )
+          : await _repo.getExternalTracks(
+              sourceType: 'audius',
+              genreSlug: genre == 'all' || genre == 'trending' ? null : genre,
+              limit: limit,
+            );
+      for (final t in dbCached) {
+        merged.putIfAbsent(t.id, () => t);
+      }
+    } catch (_) {}
+    return merged.values.take(limit.clamp(1, 30)).toList();
+  }
+
+  Future<List<TrackItem>> _syncAndMergeCharts({
+    String query = '',
+    String genre = 'v-pop',
+    int limit = 15,
+  }) async {
+    final merged = <String, TrackItem>{};
+    final live = await _charts.fetchTracks(
+      query: query,
+      genre: genre,
+      limit: limit,
+    );
+    if (live.tracks.isNotEmpty) {
+      try {
+        await _repo.upsertExternalTracks(live.tracks);
+      } catch (_) {}
+      for (final t in live.tracks) {
+        merged[t.id] = t;
+      }
+    }
+    if (merged.isEmpty) {
+      try {
+        final dbCached = query.trim().isNotEmpty
+            ? [
+                ...await _repo.searchExternalTracks(
+                  query: query,
+                  sourceType: 'deezer',
+                  limit: limit,
+                ),
+                ...await _repo.searchExternalTracks(
+                  query: query,
+                  sourceType: 'itunes',
+                  limit: limit,
+                ),
+              ]
+            : [
+                ...await _repo.getExternalTracks(
+                  sourceType: 'deezer',
+                  genreSlug: genre == 'all' ? null : genre,
+                  limit: limit,
+                ),
+                ...await _repo.getExternalTracks(
+                  sourceType: 'itunes',
+                  genreSlug: genre == 'all' ? null : genre,
+                  limit: limit,
+                ),
+              ];
+        for (final t in dbCached) {
+          merged.putIfAbsent(t.id, () => t);
+        }
+      } catch (_) {}
+    }
+    return merged.values.take(limit.clamp(1, 25)).toList();
+  }
+
   Future<Response> _search(Request req) async {
-    final q = req.url.queryParameters['q'] ?? '';
+    final q = (req.url.queryParameters['q'] ?? '').trim();
     final type = req.url.queryParameters['type'] ?? 'all';
     final results = await _repo.search(
       userId: _effectiveUserId(req),
       query: q,
       type: type,
     );
-    return _ok(results);
+
+    List<TrackItem> chartTracks = const [];
+    List<TrackItem> audiusTracks = const [];
+    List<TrackItem> spotifyTracks = const [];
+    List<TrackItem> globalTracks = const [];
+    if (q.isNotEmpty && (type == 'all' || type == 'tracks')) {
+      final fetched = await Future.wait<List<TrackItem>>([
+        _syncAndMergeCharts(query: q, limit: 12),
+        _syncAndMergeAudius(query: q, limit: 12),
+        _syncAndMergeSpotify(query: q, limit: 10),
+      ]);
+      chartTracks = fetched[0];
+      audiusTracks = fetched[1];
+      spotifyTracks = fetched[2];
+      if (_jamendo.isConfigured) {
+        try {
+          final jam = await _jamendo.fetchTracks(query: q, limit: 10);
+          if (jam.tracks.isNotEmpty) {
+            await _repo.upsertExternalTracks(jam.tracks);
+            globalTracks = jam.tracks;
+          }
+        } catch (_) {
+          globalTracks = await _repo.searchExternalTracks(
+            query: q,
+            sourceType: 'jamendo',
+            limit: 10,
+          );
+        }
+      } else {
+        globalTracks = await _repo.searchExternalTracks(
+          query: q,
+          sourceType: 'jamendo',
+          limit: 10,
+        );
+      }
+    }
+
+    return _ok({
+      ...results,
+      'chartTracks': chartTracks.map((t) => t.toJson()).toList(),
+      'audiusTracks': audiusTracks.map((t) => t.toJson()).toList(),
+      'spotifyTracks': spotifyTracks.map((t) => t.toJson()).toList(),
+      'globalTracks': globalTracks.map((t) => t.toJson()).toList(),
+    });
   }
 
   Future<Response> _voiceSearch(Request req) => _withJson(req, (body) async {
@@ -595,9 +862,17 @@ class ApiRouter {
           userId: _effectiveUserId(req),
           query: transcript,
         );
+        final fetched = await Future.wait<List<TrackItem>>([
+          _syncAndMergeCharts(query: transcript, limit: 10),
+          _syncAndMergeAudius(query: transcript, limit: 10),
+          _syncAndMergeSpotify(query: transcript, limit: 10),
+        ]);
         return _ok({
           'transcript': transcript,
           ...results,
+          'chartTracks': fetched[0].map((t) => t.toJson()).toList(),
+          'audiusTracks': fetched[1].map((t) => t.toJson()).toList(),
+          'spotifyTracks': fetched[2].map((t) => t.toJson()).toList(),
         });
       });
 
@@ -647,6 +922,24 @@ class ApiRouter {
     final detail = await _repo.getGenreDetail(_effectiveUserId(req), slug);
     if (detail == null) {
       return _error(404, 'GENRE_NOT_FOUND', 'Không tìm thấy thể loại.');
+    }
+    final fetched = await Future.wait<List<TrackItem>>([
+      _syncAndMergeCharts(genre: slug, limit: 8),
+      _syncAndMergeAudius(genre: slug, limit: 8),
+      _syncAndMergeSpotify(genre: slug, limit: 6),
+    ]);
+    final extra = [...fetched[0], ...fetched[1], ...fetched[2]];
+    if (extra.isNotEmpty) {
+      final existing = (detail['tracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      final seen = existing.map((e) => e['id']?.toString() ?? '').toSet();
+      final merged = <Map<String, dynamic>>[
+        ...existing,
+        for (final t in extra)
+          if (seen.add(t.id)) t.toJson(),
+      ];
+      return _ok({...detail, 'tracks': merged});
     }
     return _ok(detail);
   }
@@ -794,35 +1087,58 @@ class ApiRouter {
       return _error(400, 'EMPTY_FILE', 'Vui lòng chọn file âm thanh hợp lệ.');
     }
 
+    final saved = savedFile;
+    final trackId = pendingTrackId;
+    final localAudioFile = _storage.resolveLocalFile(saved.relativePath);
+    final embedded =
+        localAudioFile != null ? _embeddedMeta.extractFromFile(localAudioFile) : null;
+
+    if (uploadedCoverUrl == null &&
+        embedded?.coverBytes != null &&
+        embedded?.coverExtension != null &&
+        embedded?.coverMimeType != null) {
+      await _storage.saveCoverBytes(
+        userId: userId,
+        trackId: trackId,
+        extension: embedded!.coverExtension!,
+        mimeType: embedded.coverMimeType!,
+        bytes: embedded.coverBytes!,
+      );
+      uploadedCoverUrl = '${_publicOrigin(req)}/api/v1/tracks/$trackId/cover';
+    }
+
     final rawName = (originalFilename ?? 'Bai hat moi').replaceAll(RegExp(r'\.[^.]+$'), '');
     final title = (fields['title'] ?? '').trim().isNotEmpty
         ? fields['title']!.trim()
-        : rawName;
+        : (embedded?.title ?? rawName);
     final artistName = (fields['artistName'] ?? '').trim().isNotEmpty
         ? fields['artistName']!.trim()
-        : profile.displayName;
+        : (embedded?.artist ?? profile.displayName);
     final albumTitle = (fields['albumTitle'] ?? '').trim().isNotEmpty
         ? fields['albumTitle']!.trim()
-        : 'Tải lên cá nhân';
+        : (embedded?.album ?? 'Tải lên cá nhân');
     final genreSlug = (fields['genreSlug'] ?? '').trim().isNotEmpty
         ? fields['genreSlug']!.trim()
         : 'indie-viet';
     final visibilityRaw = (fields['visibility'] ?? 'public').trim().toLowerCase();
     final visibility = (visibilityRaw == 'private') ? 'private' : 'public';
-    final durationMs = int.tryParse(fields['durationMs'] ?? '') ?? 180000;
+    final requestedDuration = int.tryParse(fields['durationMs'] ?? '');
+    final durationMs = (requestedDuration != null && requestedDuration > 0 && requestedDuration != 180000)
+        ? requestedDuration
+        : (embedded?.durationMs ?? requestedDuration ?? 180000);
     final moodRaw = (fields['moodTags'] ?? 'for_you').trim();
     final moodTags = moodRaw
         .split(',')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
-    final lyricsRaw = fields['lyrics'] ?? '';
+    final lyricsRaw = (fields['lyrics'] ?? '').trim().isNotEmpty
+        ? fields['lyrics']!
+        : (embedded?.lyricsText ?? '');
     final parsedLyrics = lyricsRaw.trim().isNotEmpty
         ? LyricLine.parseLyricsText(lyricsRaw)
         : const <LyricLine>[];
 
-    final saved = savedFile;
-    final trackId = pendingTrackId;
     final extFallback = saved.relativePath.split('.').last;
     try {
       final track = await _repo.createUploadedTrack(
@@ -1427,6 +1743,15 @@ class ApiRouter {
     };
   }
 
+  Future<Response> _getUserInsights(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final daysRaw = int.tryParse(req.url.queryParameters['days'] ?? '30') ?? 30;
+    final days = daysRaw <= 0 ? 0 : daysRaw.clamp(1, 365);
+    final insights = await _repo.getUserListeningInsights(userId, days: days);
+    return _ok(insights.toJson(viewerUserId: userId));
+  }
+
   Future<Response> _getPublicUserProfile(Request req, String targetUserId) async {
     final userId = _optionalUserId(req);
     if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
@@ -1563,6 +1888,60 @@ class ApiRouter {
     };
   }
 
+  Future<Response> _getAudiusCatalog(Request req) async {
+    final query = (req.url.queryParameters['q'] ?? '').trim();
+    final genre = (req.url.queryParameters['genre'] ?? 'all').trim();
+    final limit = int.tryParse(req.url.queryParameters['limit'] ?? '15') ?? 15;
+    final items = await _syncAndMergeAudius(
+      query: query,
+      genre: genre,
+      limit: limit,
+    );
+    return _ok({
+      'configured': true,
+      'provider': 'audius',
+      'items': items.map((t) => t.toJson()).toList(),
+    });
+  }
+
+  Future<Response> _getChartsCatalog(Request req) async {
+    final query = (req.url.queryParameters['q'] ?? '').trim();
+    final genre = (req.url.queryParameters['genre'] ?? 'v-pop').trim();
+    final limit = int.tryParse(req.url.queryParameters['limit'] ?? '15') ?? 15;
+    final items = await _syncAndMergeCharts(
+      query: query,
+      genre: genre,
+      limit: limit,
+    );
+    return _ok({
+      'configured': true,
+      'provider': 'deezer_itunes',
+      'items': items.map((t) => t.toJson()).toList(),
+    });
+  }
+
+  Future<Response> _getSpotifyCatalog(Request req) async {
+    final query = (req.url.queryParameters['q'] ?? '').trim();
+    final genre = (req.url.queryParameters['genre'] ?? 'all').trim();
+    final market = req.url.queryParameters['market'];
+    final limit = int.tryParse(req.url.queryParameters['limit'] ?? '10') ?? 10;
+
+    final items = await _syncAndMergeSpotify(
+      query: query,
+      genre: genre,
+      market: market,
+      limit: limit,
+    );
+    return _ok({
+      'configured': _spotify.isConfigured || items.isNotEmpty,
+      'provider': 'spotify',
+      'market': (market != null && market.trim().length == 2)
+          ? market.trim().toUpperCase()
+          : _spotify.defaultMarket,
+      'items': items.map((t) => t.toJson()).toList(),
+    });
+  }
+
   Future<Response> _getGlobalCatalog(Request req) async {
     final query = req.url.queryParameters['q'] ?? '';
     final tag = req.url.queryParameters['tag'] ?? 'all';
@@ -1627,6 +2006,244 @@ class ApiRouter {
         return _error(502, 'JAMENDO_UNREACHABLE', 'Không kết nối được Jamendo: $e');
       }
     });
+  }
+
+  // --- Multi-device Wallpaper Sync (Full CRUD + Range Media Streaming) ---
+
+  Future<Response> _getUserWallpapers(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final payload = await _repo.getUserWallpapers(userId);
+    return _ok(payload.toJson(origin: _publicOrigin(req)));
+  }
+
+  Future<Response> _uploadUserWallpaper(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+
+    final rawContentType = req.headers['content-type'];
+    if (rawContentType == null) {
+      return _error(400, 'INVALID_CONTENT_TYPE', 'Yêu cầu multipart/form-data.');
+    }
+    final mediaType = MediaType.parse(rawContentType);
+    final boundary = mediaType.parameters['boundary'];
+    if (mediaType.mimeType != 'multipart/form-data' ||
+        boundary == null ||
+        boundary.isEmpty) {
+      return _error(400, 'INVALID_CONTENT_TYPE', 'Yêu cầu multipart/form-data.');
+    }
+
+    String? customName;
+    String? savedPath;
+    String? savedMime;
+    String? savedMediaType;
+    int savedSize = 0;
+    String originalFilename = '';
+
+    final wallpaperId =
+        'wp_${DateTime.now().millisecondsSinceEpoch}_${++_trackSeq}';
+
+    try {
+      final parts = MimeMultipartTransformer(boundary).bind(req.read());
+      await for (final part in parts) {
+        final disposition = part.headers['content-disposition'] ?? '';
+        final nameMatch = RegExp(r'name="([^"]+)"').firstMatch(disposition);
+        final fieldName = nameMatch?.group(1) ?? '';
+        final filenameMatch = RegExp(r'filename="([^"]*)"').firstMatch(disposition);
+
+        if (filenameMatch != null && savedPath == null) {
+          originalFilename = filenameMatch.group(1) ?? 'wallpaper.jpg';
+          final detected = LocalAudioFileStorage.detectWallpaperFormat(
+            filename: originalFilename,
+            headerMimeType: part.headers['content-type'],
+          );
+          if (detected == null) {
+            await part.drain<void>();
+            return _error(
+              415,
+              'UNSUPPORTED_WALLPAPER_FORMAT',
+              'Chỉ hỗ trợ ảnh (.jpg, .png, .webp) và video (.mp4, .webm).',
+            );
+          }
+          final maxBytes = detected.mediaType == 'video'
+              ? LocalAudioFileStorage.maxWallpaperVideoBytes
+              : LocalAudioFileStorage.maxWallpaperImageBytes;
+          final saved = await _storage.saveWallpaperStream(
+            userId: userId,
+            wallpaperId: wallpaperId,
+            extension: detected.extension,
+            mimeType: detected.mimeType,
+            stream: part,
+            maxBytes: maxBytes,
+          );
+          savedPath = saved.relativePath;
+          savedMime = saved.mimeType;
+          savedMediaType = detected.mediaType;
+          savedSize = saved.sizeBytes;
+        } else if (fieldName == 'name') {
+          customName = (await utf8.decoder.bind(part).join()).trim();
+        } else {
+          await part.drain<void>();
+        }
+      }
+    } on AudioFileTooLargeException catch (e) {
+      final mb = (e.maxBytes / (1024 * 1024)).round();
+      return _error(413, 'WALLPAPER_TOO_LARGE', 'File nền vượt quá $mb MB.');
+    }
+
+    if (savedPath == null || savedMime == null || savedMediaType == null || savedSize <= 0) {
+      return _error(400, 'MISSING_FILE', 'Không tìm thấy file ảnh/video tải lên.');
+    }
+
+    final cleanFallback = originalFilename
+        .replaceAll(RegExp(r'\.[^.]+$'), '')
+        .trim();
+    final finalName = (customName != null && customName.isNotEmpty)
+        ? customName
+        : (cleanFallback.isNotEmpty ? cleanFallback : 'Hình nền của tôi');
+
+    final created = await _repo.createUserWallpaper(
+      wallpaperId: wallpaperId,
+      userId: userId,
+      name: finalName,
+      mediaType: savedMediaType,
+      mimeType: savedMime,
+      filePath: savedPath,
+      fileSizeBytes: savedSize,
+    );
+    final payload = await _repo.getUserWallpapers(userId);
+    final origin = _publicOrigin(req);
+    return _ok(
+      {
+        'item': created.toJson(origin: origin),
+        'settings': payload.settings.toJson(),
+        'items': payload.items.map((w) => w.toJson(origin: origin)).toList(),
+      },
+      statusCode: 201,
+    );
+  }
+
+  Future<Response> _updateWallpaperSettings(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final tone = body['tone'] as String?;
+      final fitMode = body['fitMode'] as String?;
+      final updated = await _repo.updateUserWallpaperSettings(
+        userId: userId,
+        activeWallpaperId: body['activeWallpaperId'] as String?,
+        tone: (tone == 'obsidian' || tone == 'warm' || tone == 'violet')
+            ? tone
+            : null,
+        fitMode: (fitMode == 'cover' || fitMode == 'contain' || fitMode == 'fill')
+            ? fitMode
+            : null,
+        motionEnabled: body['motionEnabled'] is bool
+            ? body['motionEnabled'] as bool
+            : null,
+        dimOpacity: (body['dimOpacity'] as num?)?.toDouble(),
+        blurSigma: (body['blurSigma'] as num?)?.toDouble(),
+        glassOpacity: (body['glassOpacity'] as num?)?.toDouble(),
+      );
+      return _ok({'settings': updated.toJson()});
+    });
+  }
+
+  Future<Response> _renameUserWallpaper(Request req, String wallpaperId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    return _withJson(req, (body) async {
+      final name = (body['name'] as String? ?? '').trim();
+      if (name.isEmpty) {
+        return _error(400, 'INVALID_NAME', 'Tên hình nền không được để trống.');
+      }
+      final updated = await _repo.renameUserWallpaper(
+        userId: userId,
+        wallpaperId: wallpaperId,
+        name: name,
+      );
+      if (updated == null) {
+        return _error(404, 'WALLPAPER_NOT_FOUND', 'Không tìm thấy hình nền.');
+      }
+      return _ok({'item': updated.toJson(origin: _publicOrigin(req))});
+    });
+  }
+
+  Future<Response> _deleteUserWallpaper(Request req, String wallpaperId) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final removed = await _repo.deleteUserWallpaper(
+      userId: userId,
+      wallpaperId: wallpaperId,
+    );
+    if (removed == null) {
+      return _error(404, 'WALLPAPER_NOT_FOUND', 'Không tìm thấy hình nền.');
+    }
+    await _storage.deleteFile(removed.filePath);
+    final payload = await _repo.getUserWallpapers(userId);
+    return _ok(payload.toJson(origin: _publicOrigin(req)));
+  }
+
+  Future<Response> _clearUserWallpapers(Request req) async {
+    final userId = _optionalUserId(req);
+    if (userId == null) return _error(401, 'UNAUTHORIZED', 'Yêu cầu đăng nhập.');
+    final removed = await _repo.clearUserWallpapers(userId);
+    for (final item in removed) {
+      await _storage.deleteFile(item.filePath);
+    }
+    final payload = await _repo.getUserWallpapers(userId);
+    return _ok(payload.toJson(origin: _publicOrigin(req)));
+  }
+
+  Future<Response> _serveWallpaperMedia(Request req, String wallpaperId) async {
+    final item = await _repo.getWallpaperById(wallpaperId);
+    if (item == null) {
+      return _error(404, 'WALLPAPER_NOT_FOUND', 'Không tìm thấy hình nền.');
+    }
+    final totalLength = await _storage.getFileLength(item.filePath);
+    if (totalLength == null || totalLength <= 0) {
+      return _error(404, 'WALLPAPER_FILE_MISSING', 'File hình nền không tồn tại.');
+    }
+
+    const maxChunkBytes = 2 * 1024 * 1024;
+    final rangeHeader = req.headers['range'];
+    if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+      final rangeSpec = rangeHeader.substring(6).split('-');
+      final start = int.tryParse(rangeSpec[0]) ?? 0;
+      final clampedStart = start.clamp(0, totalLength - 1);
+      final hasExplicitEnd =
+          rangeSpec.length > 1 && rangeSpec[1].trim().isNotEmpty;
+      final requestedEnd = hasExplicitEnd
+          ? (int.tryParse(rangeSpec[1].trim()) ?? totalLength - 1)
+          : (clampedStart + maxChunkBytes - 1);
+      final clampedEnd = requestedEnd.clamp(clampedStart, totalLength - 1);
+      final contentLength = clampedEnd - clampedStart + 1;
+      final byteStream =
+          _storage.openReadRange(item.filePath, clampedStart, clampedEnd);
+
+      return Response(
+        206,
+        body: byteStream,
+        headers: {
+          'content-type': item.mimeType,
+          'accept-ranges': 'bytes',
+          'content-range': 'bytes $clampedStart-$clampedEnd/$totalLength',
+          'content-length': '$contentLength',
+          'cache-control': 'public, max-age=604800, no-transform',
+        },
+      );
+    }
+
+    final byteStream = _storage.openReadRange(item.filePath, 0, totalLength - 1);
+    return Response.ok(
+      byteStream,
+      headers: {
+        'content-type': item.mimeType,
+        'accept-ranges': 'bytes',
+        'content-length': '$totalLength',
+        'cache-control': 'public, max-age=604800, no-transform',
+      },
+    );
   }
 
   Response _ok(dynamic data, {int statusCode = 200}) {

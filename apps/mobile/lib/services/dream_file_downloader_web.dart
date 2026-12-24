@@ -20,3 +20,14 @@ Future<String> saveDownloadedAudioFile({
   web.URL.revokeObjectURL(url);
   return filename;
 }
+
+Future<bool> openExternalDownloadUrl(String url, {String? filename}) async {
+  final anchor = web.document.createElement('a') as web.HTMLAnchorElement
+    ..href = url
+    ..rel = 'noopener';
+  if (filename != null && filename.isNotEmpty) {
+    anchor.download = filename;
+  }
+  anchor.click();
+  return true;
+}

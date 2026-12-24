@@ -64,11 +64,19 @@ void main() {
         );
       }),
     );
+    final audiusMock = AudiusCatalogService(
+      httpClient: MockClient((_) async => http.Response(jsonEncode({'data': const []}), 200)),
+    );
+    final chartMock = DeezerItunesCatalogService(
+      httpClient: MockClient((_) async => http.Response(jsonEncode({'data': const [], 'results': const []}), 200)),
+    );
     final handler = createDreamServerHandler(
       repository: repo,
       jwtService: jwt,
       audioStorage: storage,
       jamendoService: jamendoMock,
+      audiusService: audiusMock,
+      chartService: chartMock,
     );
     server = await shelf_io.serve(handler, InternetAddress.loopbackIPv4, 0);
     baseUrl = 'http://127.0.0.1:${server.port}';
@@ -981,5 +989,453 @@ void main() {
     expect(authDlRes.statusCode, 200);
     final authDlData = (jsonDecode(authDlRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
     expect(authDlData['downloadUrl'], startsWith('https://music.dream.vn/api/v1/tracks/$trackId/download'));
+  });
+
+  test('Android OTA APK info and download endpoints serve dream-music.apk when present', () async {
+    final tmpReleases = await Directory.systemTemp.createTemp('dream_apk_rel_');
+    final localRepo = InMemoryMusicRepository();
+    final localServer = await shelf_io.serve(
+      createDreamServerHandler(
+        repository: localRepo,
+        jwtService: JwtService(secret: 'test_apk_secret'),
+        releasesDir: tmpReleases.path,
+      ),
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    final url = 'http://127.0.0.1:${localServer.port}';
+    try {
+      final beforeInfo = await http.get(Uri.parse('$url/api/v1/app/android-info'));
+      expect(beforeInfo.statusCode, 200);
+      expect(
+        ((jsonDecode(beforeInfo.body) as Map<String, dynamic>)['data']
+            as Map<String, dynamic>)['available'],
+        isFalse,
+      );
+
+      final apkBytes = <int>[0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x08, 0x08];
+      await File('${tmpReleases.path}${Platform.pathSeparator}dream-music.apk')
+          .writeAsBytes(apkBytes);
+
+      final afterInfo = await http.get(
+        Uri.parse('$url/api/v1/app/android-info'),
+        headers: {
+          'x-forwarded-proto': 'https',
+          'x-forwarded-host': 'demo.trycloudflare.com',
+        },
+      );
+      expect(afterInfo.statusCode, 200);
+      final data = (jsonDecode(afterInfo.body) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>;
+      expect(data['available'], isTrue);
+      expect(data['sizeBytes'], apkBytes.length);
+      expect(data['downloadUrl'], 'https://demo.trycloudflare.com/api/v1/app/android.apk');
+
+      final dlRes = await http.get(Uri.parse('$url/api/v1/app/android.apk'));
+      expect(dlRes.statusCode, 200);
+      expect(dlRes.headers['content-type'], 'application/vnd.android.package-archive');
+      expect(dlRes.bodyBytes, apkBytes);
+    } finally {
+      await localServer.close(force: true);
+      if (await tmpReleases.exists()) {
+        await tmpReleases.delete(recursive: true);
+      }
+    }
+  });
+
+  test('GET /api/v1/users/me/insights returns Dream Wrapped listening stats', () async {
+    final user = await loginSeedUser();
+    final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/v1/tracks/upload'));
+    req.headers['authorization'] = 'Bearer ${user.accessToken}';
+    req.fields['title'] = 'Đêm Hà Nội';
+    req.fields['artistName'] = 'Thịnh Suy';
+    req.fields['genreSlug'] = 'indie-viet';
+    req.files.add(http.MultipartFile.fromBytes('file', _fakeMp3Bytes(512), filename: 'dem_hn.mp3'));
+    final upRes = await http.Response.fromStream(await req.send());
+    expect(upRes.statusCode, 201);
+    final trackId =
+        ((jsonDecode(upRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['id']
+            as String;
+
+    // Record 2 plays (120s each)
+    for (var i = 0; i < 2; i++) {
+      await http.post(
+        Uri.parse('$baseUrl/api/v1/tracks/$trackId/play-events'),
+        headers: {'authorization': 'Bearer ${user.accessToken}', 'content-type': 'application/json'},
+        body: jsonEncode({'playedMs': 120000, 'source': 'discover'}),
+      );
+    }
+
+    final res = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/me/insights?days=30'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(res.statusCode, 200);
+    final data =
+        (jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(data['totalPlays'], greaterThanOrEqualTo(2));
+    expect(data['totalMinutes'], greaterThanOrEqualTo(4));
+    expect(data['topGenre'], 'indie-viet');
+    expect((data['topArtists'] as List).isNotEmpty, isTrue);
+    expect((data['topTracks'] as List).isNotEmpty, isTrue);
+  });
+
+  test('User wallpapers multi-device sync supports full CRUD + Range video streaming', () async {
+    final user = await loginSeedUser();
+
+    // 1. Create image wallpaper
+    final upImg = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/v1/users/me/wallpapers'));
+    upImg.headers['authorization'] = 'Bearer ${user.accessToken}';
+    upImg.fields['name'] = 'Hoàng hôn cánh đồng';
+    upImg.files.add(http.MultipartFile.fromBytes(
+      'file',
+      [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46],
+      filename: 'sunset.jpg',
+    ));
+    final imgRes = await http.Response.fromStream(await upImg.send());
+    expect(imgRes.statusCode, 201);
+    final imgData = (jsonDecode(imgRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final imgId = (imgData['item'] as Map<String, dynamic>)['id'] as String;
+    expect((imgData['item'] as Map<String, dynamic>)['mediaType'], 'image');
+    expect((imgData['settings'] as Map<String, dynamic>)['activeWallpaperId'], imgId);
+
+    // 2. Create video wallpaper
+    final upVid = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/v1/users/me/wallpapers'));
+    upVid.headers['authorization'] = 'Bearer ${user.accessToken}';
+    upVid.fields['name'] = 'Anime 60fps';
+    upVid.files.add(http.MultipartFile.fromBytes(
+      'file',
+      List<int>.generate(256, (i) => i % 256),
+      filename: 'loop.mp4',
+    ));
+    final vidRes = await http.Response.fromStream(await upVid.send());
+    expect(vidRes.statusCode, 201);
+    final vidData = (jsonDecode(vidRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final vidId = (vidData['item'] as Map<String, dynamic>)['id'] as String;
+    expect((vidData['item'] as Map<String, dynamic>)['isVideo'], isTrue);
+
+    // 3. Read list + Stream video media with HTTP 206 Partial Content
+    final listRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/users/me/wallpapers'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(listRes.statusCode, 200);
+    final listData = (jsonDecode(listRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((listData['items'] as List).length, 2);
+
+    final mediaRes = await http.get(
+      Uri.parse('$baseUrl/api/v1/wallpapers/$vidId/media'),
+      headers: {'range': 'bytes=0-63'},
+    );
+    expect(mediaRes.statusCode, 206);
+    expect(mediaRes.headers['content-type'], 'video/mp4');
+    expect(mediaRes.bodyBytes.length, 64);
+
+    // 4. Update: Rename wallpaper + Update settings (tone, fitMode, motionEnabled)
+    final renameRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/users/me/wallpapers/$imgId'),
+      headers: {'authorization': 'Bearer ${user.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({'name': 'Đồng hoa chiều tà'}),
+    );
+    expect(renameRes.statusCode, 200);
+    expect(
+      (((jsonDecode(renameRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['item']
+          as Map<String, dynamic>)['name'],
+      'Đồng hoa chiều tà',
+    );
+
+    final settingsRes = await http.patch(
+      Uri.parse('$baseUrl/api/v1/users/me/wallpapers/settings'),
+      headers: {'authorization': 'Bearer ${user.accessToken}', 'content-type': 'application/json'},
+      body: jsonEncode({
+        'tone': 'warm',
+        'fitMode': 'cover',
+        'motionEnabled': false,
+        'dimOpacity': 0.25,
+        'blurSigma': 3.5,
+        'glassOpacity': 0.48,
+      }),
+    );
+    expect(settingsRes.statusCode, 200);
+    final updatedSettings =
+        ((jsonDecode(settingsRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>)['settings']
+            as Map<String, dynamic>;
+    expect(updatedSettings['tone'], 'warm');
+    expect(updatedSettings['motionEnabled'], isFalse);
+
+    // 5. Delete single active video -> falls back cleanly to remaining image
+    final delOne = await http.delete(
+      Uri.parse('$baseUrl/api/v1/users/me/wallpapers/$vidId'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(delOne.statusCode, 200);
+    final afterDelOne =
+        (jsonDecode(delOne.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((afterDelOne['items'] as List).length, 1);
+    expect((afterDelOne['settings'] as Map<String, dynamic>)['activeWallpaperId'], imgId);
+
+    // 6. Delete all -> cleans DB + disk and resets activeWallpaperId to 'none'
+    final clearAll = await http.delete(
+      Uri.parse('$baseUrl/api/v1/users/me/wallpapers'),
+      headers: {'authorization': 'Bearer ${user.accessToken}'},
+    );
+    expect(clearAll.statusCode, 200);
+    final afterClear =
+        (jsonDecode(clearAll.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((afterClear['items'] as List), isEmpty);
+    expect((afterClear['settings'] as Map<String, dynamic>)['activeWallpaperId'], 'none');
+  });
+
+  test('Spotify catalog syncs into DB and integrates into unified search & genres', () async {
+    var tokenCalls = 0;
+    var searchCalls = 0;
+    final spotifyMockClient = MockClient((req) async {
+      if (req.url.host == 'accounts.spotify.com' && req.url.path == '/api/token') {
+        tokenCalls++;
+        return http.Response(
+          jsonEncode({'access_token': 'sp_test_token_1', 'expires_in': 3600}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (req.url.host == 'api.spotify.com' && req.url.path == '/v1/search') {
+        searchCalls++;
+        final q = req.url.queryParameters['q'] ?? '';
+        return http.Response(
+          jsonEncode({
+            'tracks': {
+              'items': [
+                {
+                  'id': '6rqhFgbbKwnb9MLmUQDhG6',
+                  'name': q.isEmpty ? 'Nơi Này Có Anh' : 'Spotify Match: $q',
+                  'duration_ms': 260000,
+                  'popularity': 88,
+                  'preview_url': null,
+                  'external_urls': {
+                    'spotify': 'https://open.spotify.com/track/6rqhFgbbKwnb9MLmUQDhG6',
+                  },
+                  'artists': [
+                    {'id': 'art_mtp', 'name': 'Sơn Tùng M-TP'},
+                  ],
+                  'album': {
+                    'id': 'alb_mtp',
+                    'name': 'm-tp M-TP',
+                    'images': [
+                      {'url': 'https://i.scdn.co/image/ab67616d0000b273demo'},
+                    ],
+                  },
+                },
+              ],
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    final spRepo = InMemoryMusicRepository();
+    final spService = SpotifyCatalogService(
+      clientId: 'demo_sp_id',
+      clientSecret: 'demo_sp_secret',
+      defaultMarket: 'VN',
+      httpClient: spotifyMockClient,
+    );
+    final spHandler = createDreamServerHandler(
+      repository: spRepo,
+      jwtService: JwtService(secret: 'spotify-test-secret'),
+      spotifyService: spService,
+      audiusService: AudiusCatalogService(
+        httpClient: MockClient((_) async => http.Response(jsonEncode({'data': const []}), 200)),
+      ),
+      chartService: DeezerItunesCatalogService(
+        httpClient: MockClient((_) async => http.Response(jsonEncode({'data': const [], 'results': const []}), 200)),
+      ),
+    );
+    final spServer = await shelf_io.serve(spHandler, InternetAddress.loopbackIPv4, 0);
+    final spBase = 'http://127.0.0.1:${spServer.port}';
+    addTearDown(() => spServer.close(force: true));
+
+    // 1. Fetch Spotify catalog -> syncs tracks into DB external_tracks_cache
+    final catRes = await http.get(Uri.parse('$spBase/api/v1/catalog/spotify?genre=v-pop'));
+    expect(catRes.statusCode, 200);
+    final catData = (jsonDecode(catRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect(catData['configured'], isTrue);
+    expect(catData['market'], 'VN');
+    final catItems = catData['items'] as List<dynamic>;
+    expect(catItems.length, 1);
+    final firstSp = catItems.first as Map<String, dynamic>;
+    expect(firstSp['id'], 'sp_6rqhFgbbKwnb9MLmUQDhG6');
+    expect(firstSp['sourceType'], 'spotify');
+    expect(firstSp['externalUrl'], 'https://open.spotify.com/track/6rqhFgbbKwnb9MLmUQDhG6');
+    expect(tokenCalls, 1);
+
+    // Verify synced into repository DB cache
+    final dbCached = await spRepo.searchExternalTracks(
+      query: 'Sơn Tùng',
+      sourceType: 'spotify',
+    );
+    expect(dbCached.length, 1);
+    expect(dbCached.first.artistName, 'Sơn Tùng M-TP');
+
+    // 2. Unified search returns BOTH DB tracks and live/cached Spotify tracks
+    final searchRes = await http.get(Uri.parse('$spBase/api/v1/search?q=Lac+Troi'));
+    expect(searchRes.statusCode, 200);
+    final searchData = (jsonDecode(searchRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final spSearchItems = searchData['spotifyTracks'] as List<dynamic>;
+    expect(spSearchItems, isNotEmpty);
+    expect((spSearchItems.first as Map<String, dynamic>)['title'], contains('Lac Troi'));
+    expect(searchCalls, greaterThanOrEqualTo(2));
+
+    // 3. Genre detail includes synced/live Spotify tracks seamlessly
+    final genreRes = await http.get(Uri.parse('$spBase/api/v1/genres/v-pop'));
+    expect(genreRes.statusCode, 200);
+    final genreData = (jsonDecode(genreRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    final genreTracks = genreData['tracks'] as List<dynamic>;
+    expect(genreTracks.any((t) => (t as Map<String, dynamic>)['sourceType'] == 'spotify'), isTrue);
+  });
+
+  test('Audius full-track + Deezer/iTunes chart catalogs sync into DB and return in unified search', () async {
+    final mockHttp = MockClient((req) async {
+      if (req.url.host == 'api.audius.co') {
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'gated_1',
+                'title': 'Blocked Gated Track',
+                'duration': 200,
+                'is_streamable': true,
+                'is_stream_gated': true,
+                'user': {'id': 'u1', 'name': 'Gated Artist'},
+              },
+              {
+                'id': 'ZOWv4G4',
+                'title': 'Trap Jumpin',
+                'duration': 164,
+                'play_count': 5400,
+                'genre': 'Electronic',
+                'permalink': '/rxphy/trap-jumpin',
+                'is_streamable': true,
+                'is_stream_gated': false,
+                'user': {'id': 'u2', 'name': 'RXPHY'},
+                'artwork': {'480x480': 'https://cdn.audius.co/art/480.jpg'},
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (req.url.host == 'api.deezer.com') {
+        final q = req.url.queryParameters['q'] ?? '';
+        if (q.contains('fallback_itunes')) {
+          return http.Response(jsonEncode({'data': const []}), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 2830386932,
+                'title': 'Đừng Làm Trái Tim Anh Đau',
+                'duration': 279,
+                'rank': 157296,
+                'link': 'https://www.deezer.com/track/2830386932',
+                'preview': 'https://cdnt-preview.dzcdn.net/demo.mp3',
+                'artist': {'id': 1, 'name': 'Sơn Tùng M-TP'},
+                'album': {
+                  'id': 2,
+                  'title': 'Single',
+                  'cover_big': 'https://cdn-images.dzcdn.net/cover/500.jpg',
+                },
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (req.url.host == 'itunes.apple.com') {
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {
+                'trackId': 1749963740,
+                'trackName': 'iTunes Fallback Song',
+                'artistId': 99,
+                'artistName': 'Vũ.',
+                'collectionId': 100,
+                'collectionName': 'Museum',
+                'artworkUrl100': 'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
+                'trackTimeMillis': 240000,
+                'previewUrl': 'https://audio-ssl.itunes.apple.com/demo.m4a',
+                'trackViewUrl': 'https://music.apple.com/vn/album/1749963740',
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    final testRepo = InMemoryMusicRepository();
+    final testHandler = createDreamServerHandler(
+      repository: testRepo,
+      jwtService: JwtService(secret: 'audius-deezer-test-secret'),
+      audiusService: AudiusCatalogService(httpClient: mockHttp),
+      chartService: DeezerItunesCatalogService(httpClient: mockHttp),
+    );
+    final testServer = await shelf_io.serve(testHandler, InternetAddress.loopbackIPv4, 0);
+    final testBase = 'http://127.0.0.1:${testServer.port}';
+    addTearDown(() => testServer.close(force: true));
+
+    // 1. Audius filters out gated tracks and returns full playable stream URL
+    final audRes = await http.get(Uri.parse('$testBase/api/v1/catalog/audius?genre=all'));
+    expect(audRes.statusCode, 200);
+    final audItems = ((jsonDecode(audRes.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['items'] as List<dynamic>;
+    expect(audItems.length, 1);
+    final audFirst = audItems.first as Map<String, dynamic>;
+    expect(audFirst['id'], 'aud_ZOWv4G4');
+    expect(audFirst['sourceType'], 'audius');
+    expect(
+      audFirst['externalStreamUrl'],
+      'https://api.audius.co/v1/tracks/ZOWv4G4/stream?app_name=DreamMusic',
+    );
+
+    // 2. Charts returns Deezer V-Pop & falls back to iTunes when Deezer empty
+    final chartRes = await http.get(Uri.parse('$testBase/api/v1/catalog/charts?genre=v-pop'));
+    expect(chartRes.statusCode, 200);
+    final chartItems = ((jsonDecode(chartRes.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['items'] as List<dynamic>;
+    expect(chartItems.length, 1);
+    expect((chartItems.first as Map<String, dynamic>)['id'], 'dz_2830386932');
+
+    final itunesRes = await http.get(Uri.parse('$testBase/api/v1/catalog/charts?q=fallback_itunes'));
+    expect(itunesRes.statusCode, 200);
+    final itunesItems = ((jsonDecode(itunesRes.body) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>)['items'] as List<dynamic>;
+    expect(itunesItems.length, 1);
+    expect((itunesItems.first as Map<String, dynamic>)['sourceType'], 'itunes');
+    expect(
+      (itunesItems.first as Map<String, dynamic>)['coverUrl'],
+      'https://is1-ssl.mzstatic.com/image/600x600bb.jpg',
+    );
+
+    // 3. Unified search returns chartTracks + audiusTracks AND persists into DB
+    final searchRes = await http.get(Uri.parse('$testBase/api/v1/search?q=Son+Tung'));
+    expect(searchRes.statusCode, 200);
+    final searchData =
+        (jsonDecode(searchRes.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
+    expect((searchData['chartTracks'] as List).length, 1);
+    expect((searchData['audiusTracks'] as List).length, 1);
+
+    final cachedAudius = await testRepo.searchExternalTracks(query: 'RXPHY', sourceType: 'audius');
+    expect(cachedAudius.length, 1);
+    final cachedDeezer = await testRepo.searchExternalTracks(query: 'Sơn Tùng', sourceType: 'deezer');
+    expect(cachedDeezer.length, 1);
   });
 }

@@ -64,6 +64,17 @@ abstract class AudioFileStorage {
   });
 
   Future<({Uint8List bytes, String mimeType})?> readCoverFile(String trackId);
+
+  Future<SavedAudioFile> saveWallpaperStream({
+    required String userId,
+    required String wallpaperId,
+    required String extension,
+    required String mimeType,
+    required Stream<List<int>> stream,
+    required int maxBytes,
+  });
+
+  File? resolveLocalFile(String relativePath);
 }
 
 class LocalAudioFileStorage implements AudioFileStorage {
@@ -74,6 +85,50 @@ class LocalAudioFileStorage implements AudioFileStorage {
   static const int maxFreeBytes = 50 * 1024 * 1024; // 50 MB
   static const int maxPlusBytes = 100 * 1024 * 1024; // 100 MB
   static const int maxCoverBytes = 5 * 1024 * 1024; // 5 MB
+  static const int maxWallpaperImageBytes = 8 * 1024 * 1024; // 8 MB
+  static const int maxWallpaperVideoBytes = 45 * 1024 * 1024; // 45 MB
+
+  static const Map<String, ({String mimeType, String mediaType})>
+      allowedWallpaperExtensions = {
+    'jpg': (mimeType: 'image/jpeg', mediaType: 'image'),
+    'jpeg': (mimeType: 'image/jpeg', mediaType: 'image'),
+    'png': (mimeType: 'image/png', mediaType: 'image'),
+    'webp': (mimeType: 'image/webp', mediaType: 'image'),
+    'mp4': (mimeType: 'video/mp4', mediaType: 'video'),
+    'webm': (mimeType: 'video/webm', mediaType: 'video'),
+  };
+
+  static ({String extension, String mimeType, String mediaType})?
+      detectWallpaperFormat({
+    required String filename,
+    String? headerMimeType,
+  }) {
+    final lower = filename.trim().toLowerCase();
+    final dot = lower.lastIndexOf('.');
+    if (dot != -1 && dot < lower.length - 1) {
+      final ext = lower.substring(dot + 1);
+      final match = allowedWallpaperExtensions[ext];
+      if (match != null) {
+        return (
+          extension: ext == 'jpeg' ? 'jpg' : ext,
+          mimeType: match.mimeType,
+          mediaType: match.mediaType,
+        );
+      }
+    }
+    final normalizedMime =
+        (headerMimeType ?? '').toLowerCase().split(';').first.trim();
+    for (final entry in allowedWallpaperExtensions.entries) {
+      if (entry.value.mimeType == normalizedMime) {
+        return (
+          extension: entry.key == 'jpeg' ? 'jpg' : entry.key,
+          mimeType: entry.value.mimeType,
+          mediaType: entry.value.mediaType,
+        );
+      }
+    }
+    return null;
+  }
 
   static const Map<String, String> allowedCoverExtensions = {
     'jpg': 'image/jpeg',
@@ -303,4 +358,57 @@ class LocalAudioFileStorage implements AudioFileStorage {
     }
     return null;
   }
+
+  @override
+  Future<SavedAudioFile> saveWallpaperStream({
+    required String userId,
+    required String wallpaperId,
+    required String extension,
+    required String mimeType,
+    required Stream<List<int>> stream,
+    required int maxBytes,
+  }) async {
+    final safeUser = _sanitizeSegment(userId);
+    final safeId = _sanitizeSegment(wallpaperId);
+    final safeExt = _sanitizeSegment(extension);
+    final rel = '_wallpapers/$safeUser/$safeId.$safeExt';
+    final file = _resolveRelative(rel);
+    await file.parent.create(recursive: true);
+    final tmpFile = File('${file.path}.part');
+    final sink = tmpFile.openWrite();
+    var totalBytes = 0;
+    try {
+      await for (final chunk in stream) {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBytes) {
+          await sink.close();
+          if (await tmpFile.exists()) await tmpFile.delete();
+          throw AudioFileTooLargeException(maxBytes);
+        }
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+      if (await file.exists()) await file.delete();
+      await tmpFile.rename(file.path);
+      return SavedAudioFile(
+        relativePath: rel,
+        sizeBytes: totalBytes,
+        mimeType: mimeType,
+      );
+    } catch (e) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  File? resolveLocalFile(String relativePath) => _resolveRelative(relativePath);
 }

@@ -3,6 +3,7 @@ import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import '../widgets/spotify_embed_sheet.dart';
 import 'library_collection_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'upload_track_screen.dart';
@@ -163,8 +164,9 @@ class LibraryScreen extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: p.surfaceSoft,
+                    color: p.surfaceGlass,
                     shape: BoxShape.circle,
+                    border: Border.all(color: p.border),
                   ),
                   child: IconButton(
                     key: const Key('upload_audio_btn'),
@@ -184,15 +186,22 @@ class LibraryScreen extends StatelessWidget {
                 Container(
                   width: 40,
                   height: 40,
-                  decoration: const BoxDecoration(
-                    color: DreamColors.lime,
+                  decoration: BoxDecoration(
+                    gradient: DreamColors.violetAccentGradient,
                     shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: DreamColors.violet.withValues(alpha: 0.3),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
                   child: IconButton(
                     key: const Key('create_playlist_btn'),
                     padding: EdgeInsets.zero,
                     onPressed: () => _showCreatePlaylistDialog(context),
-                    icon: const Icon(Icons.add_rounded, color: DreamColors.ink, size: 22),
+                    icon: const Icon(Icons.add_rounded, color: Colors.white, size: 22),
                   ),
                 ),
               ],
@@ -233,8 +242,11 @@ class LibraryScreen extends StatelessWidget {
                     key: const Key('library_liked_card'),
                     title: 'Đã yêu thích',
                     subtitle: '${lib.likedCount} bài hát',
-                    icon: Icons.favorite_border_rounded,
-                    color: DreamColors.pastelLavender,
+                    icon: Icons.favorite_rounded,
+                    gradientColors: p.isDark
+                        ? const [Color(0xFF4C1D95), Color(0xFF2E1065)]
+                        : const [Color(0xFFEDE9FE), Color(0xFFDDD6FE)],
+                    accentBadge: true,
                     onTap: () => _openCollection(context, LibraryCollectionMode.liked),
                   ),
                 ),
@@ -245,7 +257,10 @@ class LibraryScreen extends StatelessWidget {
                     title: 'Đã tải xuống',
                     subtitle: '${lib.downloadedCount} bài hát • Ngoại tuyến',
                     icon: Icons.download_rounded,
-                    color: DreamColors.pastelLime,
+                    gradientColors: p.isDark
+                        ? const [Color(0xFF3B1A7A), Color(0xFF221346)]
+                        : const [Color(0xFFF5F3FF), Color(0xFFF3E8FF)],
+                    accentBadge: false,
                     onTap: () => _openCollection(context, LibraryCollectionMode.downloaded),
                   ),
                 ),
@@ -374,10 +389,10 @@ class LibraryScreen extends StatelessWidget {
                               Row(
                                 children: [
                                   if (playlist.isDownloaded) ...[
-                                    const Icon(
+                                    Icon(
                                       Icons.arrow_circle_down_rounded,
                                       size: 14,
-                                      color: Color(0xFF72A61D),
+                                      color: p.accent,
                                     ),
                                     const SizedBox(width: 4),
                                   ],
@@ -509,7 +524,9 @@ class LibraryScreen extends StatelessWidget {
                             ),
                           ],
                         ),
-                        onTap: () => controller.playTrack(
+                        onTap: () => playOrOpenTrack(
+                          context,
+                          controller,
                           track,
                           newQueue: controller.myUploadedTracks,
                         ),
@@ -531,60 +548,96 @@ class _SummaryBentoCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.icon,
-    required this.color,
+    required this.gradientColors,
+    required this.accentBadge,
     required this.onTap,
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
-  final Color color;
+  final List<Color> gradientColors;
+  final bool accentBadge;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dream;
     return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Icon(icon, color: DreamColors.ink, size: 22),
-                  Icon(
-                    Icons.north_east_rounded,
-                    color: DreamColors.ink.withValues(alpha: 0.45),
-                    size: 15,
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(22),
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: gradientColors,
+          ),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: p.border),
+          boxShadow: [
+            BoxShadow(
+              color: p.glowShadow,
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        gradient: accentBadge
+                            ? DreamColors.violetAccentGradient
+                            : null,
+                        color: accentBadge ? null : p.surfaceGlass,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(
+                        icon,
+                        color: accentBadge ? Colors.white : p.accent,
+                        size: 20,
+                      ),
+                    ),
+                    Icon(
+                      Icons.north_east_rounded,
+                      color: p.muted,
+                      size: 16,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
                   ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: DreamColors.ink,
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: DreamColors.ink.withValues(alpha: 0.7),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: p.muted,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -76,10 +76,86 @@ class DreamApiClient {
   String? accessToken;
   String? refreshToken;
 
+  /// Normalizes user-entered server URLs (strips trailing slash, adds `https://` for bare domains).
+  static String normalizeServerUrl(String input) {
+    var cleaned = input.trim();
+    if (cleaned.isEmpty) return '';
+    if (!cleaned.startsWith('http://') && !cleaned.startsWith('https://')) {
+      final lower = cleaned.toLowerCase();
+      final isLocalPlain = lower.startsWith('localhost:') ||
+          lower.startsWith('127.0.0.1') ||
+          lower.startsWith('10.0.2.2') ||
+          lower.startsWith('192.168.');
+      cleaned = '${isLocalPlain ? 'http' : 'https'}://$cleaned';
+    }
+    return cleaned.replaceAll(RegExp(r'/+$'), '');
+  }
+
   void setBaseUrl(String nextUrl) {
-    final cleaned = nextUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleaned = normalizeServerUrl(nextUrl);
     if (cleaned.isNotEmpty) {
       baseUrl = cleaned;
+    }
+  }
+
+  /// Checks whether [candidateUrl]/health responds with valid Dream Music JSON.
+  Future<({bool ok, String normalizedUrl, String message})> checkServerHealth(
+    String candidateUrl,
+  ) async {
+    final normalized = normalizeServerUrl(candidateUrl);
+    if (normalized.isEmpty) {
+      return (ok: false, normalizedUrl: '', message: 'Vui lòng nhập địa chỉ máy chủ.');
+    }
+    final parsed = Uri.tryParse('$normalized/health');
+    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      return (
+        ok: false,
+        normalizedUrl: normalized,
+        message: 'Địa chỉ URL không hợp lệ.',
+      );
+    }
+    try {
+      final res = await _client.get(parsed).timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+          return (
+            ok: true,
+            normalizedUrl: normalized,
+            message: normalized.startsWith('https://')
+                ? 'Kết nối HTTPS thành công ✓'
+                : 'Kết nối máy chủ thành công ✓',
+          );
+        }
+      }
+      return (
+        ok: false,
+        normalizedUrl: normalized,
+        message: 'Máy chủ phản hồi lỗi (HTTP ${res.statusCode}).',
+      );
+    } catch (_) {
+      return (
+        ok: false,
+        normalizedUrl: normalized,
+        message: 'Không kết nối được tới $normalized. Kiểm tra lại link hoặc Tunnel.',
+      );
+    }
+  }
+
+  /// Queries whether an Android APK release is hosted for wireless OTA download.
+  Future<({bool available, int sizeBytes, String downloadUrl})> getAndroidAppInfo() async {
+    try {
+      final res = await _client
+          .get(_uri('/api/v1/app/android-info'))
+          .timeout(const Duration(seconds: 5));
+      final data = _unwrap(res);
+      return (
+        available: data['available'] as bool? ?? false,
+        sizeBytes: (data['sizeBytes'] as num? ?? 0).toInt(),
+        downloadUrl: resolveMediaUrl(data['downloadUrl'] as String? ?? ''),
+      );
+    } catch (_) {
+      return (available: false, sizeBytes: 0, downloadUrl: '');
     }
   }
 
@@ -180,6 +256,14 @@ class DreamApiClient {
   Future<DreamUser> getProfile() async {
     final res = await _client.get(_uri('/api/v1/users/me'), headers: _headers);
     return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningInsights> getUserInsights({int days = 30}) async {
+    final res = await _client.get(
+      _uri('/api/v1/users/me/insights', {'days': '$days'}),
+      headers: _headers,
+    );
+    return DreamListeningInsights.fromJson(_unwrap(res));
   }
 
   Future<DreamUser> refreshSession() async {
@@ -376,7 +460,15 @@ class DreamApiClient {
     _unwrap(res);
   }
 
-  Future<({List<DreamTrack> tracks, List<DreamPlaylist> playlists})> search(
+  Future<
+      ({
+        List<DreamTrack> tracks,
+        List<DreamPlaylist> playlists,
+        List<DreamTrack> chartTracks,
+        List<DreamTrack> audiusTracks,
+        List<DreamTrack> spotifyTracks,
+        List<DreamTrack> globalTracks,
+      })> search(
     String query,
   ) async {
     final res = await _client.get(
@@ -392,7 +484,30 @@ class DreamApiClient {
         .whereType<Map<String, dynamic>>()
         .map(DreamPlaylist.fromJson)
         .toList();
-    return (tracks: tracks, playlists: playlists);
+    final chartTracks = (data['chartTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final audiusTracks = (data['audiusTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final spotifyTracks = (data['spotifyTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final globalTracks = (data['globalTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    return (
+      tracks: tracks,
+      playlists: playlists,
+      chartTracks: chartTracks,
+      audiusTracks: audiusTracks,
+      spotifyTracks: spotifyTracks,
+      globalTracks: globalTracks,
+    );
   }
 
   Future<DreamTrack?> recognizeMelody({String? hint}) async {
@@ -804,6 +919,71 @@ class DreamApiClient {
     return DreamListeningRoom.fromJson(_unwrap(res));
   }
 
+  Future<List<DreamTrack>> getAudiusCatalog({
+    String query = '',
+    String genre = 'all',
+    int limit = 15,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/audius', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<List<DreamTrack>> getChartsCatalog({
+    String query = '',
+    String genre = 'v-pop',
+    int limit = 15,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/charts', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<({bool configured, String market, List<DreamTrack> items})>
+      getSpotifyCatalog({
+    String query = '',
+    String genre = 'all',
+    int limit = 10,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/spotify', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (
+      configured: data['configured'] as bool? ?? false,
+      market: data['market'] as String? ?? 'VN',
+      items: (data['items'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+
   Future<({bool configured, List<DreamTrack> items, String? message})> getGlobalCatalog({
     String query = '',
     String tag = 'all',
@@ -842,5 +1022,91 @@ class DreamApiClient {
           .map(DreamTrack.fromJson)
           .toList(),
     );
+  }
+
+  // --- Multi-device Wallpaper Sync CRUD ---
+
+  Future<Map<String, dynamic>> getWallpapers() async {
+    final res = await _client.get(
+      _uri('/api/v1/users/me/wallpapers'),
+      headers: _headers,
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> uploadWallpaper({
+    required List<int> bytes,
+    required String filename,
+    String? name,
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      _uri('/api/v1/users/me/wallpapers'),
+    );
+    if (accessToken != null && accessToken!.isNotEmpty) {
+      req.headers['authorization'] = 'Bearer $accessToken';
+    }
+    if (name != null && name.trim().isNotEmpty) {
+      req.fields['name'] = name.trim();
+    }
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    );
+    final streamed = await _client.send(req);
+    final res = await http.Response.fromStream(streamed);
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> updateWallpaperSettings({
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me/wallpapers/settings'),
+      headers: _headers,
+      body: jsonEncode({
+        'activeWallpaperId': ?activeWallpaperId,
+        'tone': ?tone,
+        'fitMode': ?fitMode,
+        'motionEnabled': ?motionEnabled,
+        'dimOpacity': ?dimOpacity,
+        'blurSigma': ?blurSigma,
+        'glassOpacity': ?glassOpacity,
+      }),
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> renameWallpaper(
+    String wallpaperId,
+    String name,
+  ) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me/wallpapers/$wallpaperId'),
+      headers: _headers,
+      body: jsonEncode({'name': name}),
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> deleteWallpaper(String wallpaperId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/users/me/wallpapers/$wallpaperId'),
+      headers: _headers,
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> clearWallpapers() async {
+    final res = await _client.delete(
+      _uri('/api/v1/users/me/wallpapers'),
+      headers: _headers,
+    );
+    return _unwrap(res);
   }
 }

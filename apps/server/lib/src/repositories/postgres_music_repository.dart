@@ -171,6 +171,55 @@ class PostgresMusicRepository implements MusicRepository {
       )
     ''');
     await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS user_wallpapers (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        media_type TEXT NOT NULL DEFAULT 'image',
+        mime_type TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        file_size_bytes BIGINT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_user_wallpapers_user_created ON user_wallpapers (user_id, created_at DESC)',
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS user_wallpaper_settings (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        active_wallpaper_id TEXT NOT NULL DEFAULT 'none',
+        tone TEXT NOT NULL DEFAULT 'obsidian',
+        fit_mode TEXT NOT NULL DEFAULT 'cover',
+        motion_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        dim_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.14,
+        blur_sigma DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        glass_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.42,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS external_tracks_cache (
+        id TEXT PRIMARY KEY,
+        source_type TEXT NOT NULL DEFAULT 'spotify',
+        title TEXT NOT NULL,
+        artist_id TEXT NOT NULL DEFAULT '',
+        artist_name TEXT NOT NULL,
+        album_id TEXT NOT NULL DEFAULT '',
+        album_title TEXT NOT NULL DEFAULT '',
+        duration_ms INT NOT NULL DEFAULT 180000,
+        cover_url TEXT NOT NULL DEFAULT '',
+        genre_slug TEXT NOT NULL DEFAULT 'v-pop',
+        external_stream_url TEXT NOT NULL DEFAULT '',
+        external_url TEXT NOT NULL DEFAULT '',
+        popularity INT NOT NULL DEFAULT 0,
+        synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_external_tracks_cache_source ON external_tracks_cache (source_type, synced_at DESC)',
+    );
+    await _pool.execute('''
       CREATE TABLE IF NOT EXISTS payment_orders (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2515,5 +2564,488 @@ class PostgresMusicRepository implements MusicRepository {
       status: MutationStatus.ok,
       room: await _loadListeningRoom(userId, roomId),
     );
+  }
+
+  @override
+  Future<UserListeningInsights> getUserListeningInsights(
+    String userId, {
+    int days = 30,
+  }) async {
+    final cutoff = days > 0 ? DateTime.now().toUtc().subtract(Duration(days: days)) : null;
+
+    final results = await Future.wait<dynamic>([
+      _pool.execute(
+        Sql.named('''
+          SELECT lh.track_id,
+                 lh.played_ms,
+                 lh.played_at,
+                 COALESCE(a.name, t.artist_name) AS artist_name,
+                 t.genre_slug
+          FROM listening_history lh
+          JOIN tracks t ON t.id = lh.track_id
+          LEFT JOIN track_artists ta ON ta.track_id = t.id
+          LEFT JOIN artists a ON a.id = ta.artist_id
+          WHERE lh.user_id = @userId
+            AND (@cutoff::timestamptz IS NULL OR lh.played_at >= @cutoff::timestamptz)
+          ORDER BY lh.played_at DESC
+          LIMIT 500
+        '''),
+        parameters: {'userId': userId, 'cutoff': cutoff},
+      ),
+      _pool.execute(
+        Sql.named('SELECT COUNT(*) AS c FROM user_liked_tracks WHERE user_id = @userId'),
+        parameters: {'userId': userId},
+      ),
+      _pool.execute(
+        Sql.named('SELECT COUNT(*) AS c FROM user_downloads WHERE user_id = @userId'),
+        parameters: {'userId': userId},
+      ),
+      _queryTracks(viewerUserId: userId),
+    ]);
+
+    final rows = results[0] as Result;
+    final likedCount = ((results[1] as Result).first.toColumnMap()['c'] as num? ?? 0).toInt();
+    final downloadedCount = ((results[2] as Result).first.toColumnMap()['c'] as num? ?? 0).toInt();
+    final visibleById = {for (final t in results[3] as List<TrackItem>) t.id: t};
+
+    final trackCounts = <String, int>{};
+    final artistCounts = <String, int>{};
+    final genreCounts = <String, int>{};
+    final hourCounts = <int, int>{};
+    var totalMs = 0;
+
+    for (final r in rows) {
+      final m = r.toColumnMap();
+      final tid = m['track_id'] as String;
+      final artist = (m['artist_name'] as String? ?? 'Nghệ sĩ').trim();
+      final genre = (m['genre_slug'] as String? ?? 'indie-viet').trim();
+      final playedMs = (m['played_ms'] as num? ?? 0).toInt();
+      final playedAt = m['played_at'];
+
+      trackCounts[tid] = (trackCounts[tid] ?? 0) + 1;
+      artistCounts[artist] = (artistCounts[artist] ?? 0) + 1;
+      genreCounts[genre] = (genreCounts[genre] ?? 0) + 1;
+      totalMs += playedMs > 0 ? playedMs : 30000;
+      if (playedAt is DateTime) {
+        final h = playedAt.toLocal().hour;
+        hourCounts[h] = (hourCounts[h] ?? 0) + 1;
+      }
+    }
+
+    final sortedArtists = artistCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedGenres = genreCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedHours = hourCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedTrackIds = trackCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final topTracks = <TrackItem>[];
+    for (final kv in sortedTrackIds.take(5)) {
+      final item = visibleById[kv.key];
+      if (item != null) topTracks.add(item);
+    }
+
+    final peakHour = sortedHours.isNotEmpty ? sortedHours.first.key : 21;
+    final totalMinutes = totalMs > 0 ? (totalMs / 60000).ceil() : 0;
+
+    return UserListeningInsights(
+      periodDays: days,
+      totalPlays: rows.length,
+      totalMinutes: totalMinutes,
+      uniqueTracksCount: trackCounts.length,
+      topGenre: sortedGenres.isNotEmpty ? sortedGenres.first.key : 'indie-viet',
+      peakHour: peakHour,
+      peakHourLabel: UserListeningInsights.formatPeakHourLabel(peakHour),
+      likedCount: likedCount,
+      downloadedCount: downloadedCount,
+      topArtists: sortedArtists
+          .take(5)
+          .map((e) => TopArtistStat(artistName: e.key, playCount: e.value))
+          .toList(),
+      topTracks: topTracks,
+    );
+  }
+
+  UserWallpaperItem _mapWallpaperRow(Map<String, dynamic> m) {
+    final createdAt = m['created_at'];
+    return UserWallpaperItem(
+      id: m['id'] as String,
+      userId: m['user_id'] as String,
+      name: m['name'] as String? ?? 'Hình nền',
+      mediaType: m['media_type'] as String? ?? 'image',
+      mimeType: m['mime_type'] as String? ?? 'image/jpeg',
+      filePath: m['file_path'] as String? ?? '',
+      fileSizeBytes: (m['file_size_bytes'] as num? ?? 0).toInt(),
+      createdAt: createdAt is DateTime
+          ? createdAt.toUtc().toIso8601String()
+          : (createdAt?.toString() ?? DateTime.now().toUtc().toIso8601String()),
+    );
+  }
+
+  UserWallpaperSettings _mapWallpaperSettingsRow(Map<String, dynamic> m) {
+    return UserWallpaperSettings(
+      activeWallpaperId: m['active_wallpaper_id'] as String? ?? 'none',
+      tone: m['tone'] as String? ?? 'obsidian',
+      fitMode: m['fit_mode'] as String? ?? 'cover',
+      motionEnabled: m['motion_enabled'] as bool? ?? true,
+      dimOpacity: (m['dim_opacity'] as num? ?? 0.14).toDouble().clamp(0.0, 0.75),
+      blurSigma: (m['blur_sigma'] as num? ?? 0.0).toDouble().clamp(0.0, 16.0),
+      glassOpacity: (m['glass_opacity'] as num? ?? 0.42).toDouble().clamp(0.10, 0.85),
+    );
+  }
+
+  @override
+  Future<UserWallpapersPayload> getUserWallpapers(String userId) async {
+    final results = await Future.wait([
+      _pool.execute(
+        Sql.named('''
+          SELECT id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+          FROM user_wallpapers
+          WHERE user_id = @userId
+          ORDER BY created_at DESC
+        '''),
+        parameters: {'userId': userId},
+      ),
+      _pool.execute(
+        Sql.named('''
+          SELECT active_wallpaper_id, tone, fit_mode, motion_enabled, dim_opacity, blur_sigma, glass_opacity
+          FROM user_wallpaper_settings
+          WHERE user_id = @userId
+          LIMIT 1
+        '''),
+        parameters: {'userId': userId},
+      ),
+    ]);
+    final items = (results[0]).map((r) => _mapWallpaperRow(r.toColumnMap())).toList();
+    final settingsRes = results[1];
+    final settings = settingsRes.isEmpty
+        ? const UserWallpaperSettings()
+        : _mapWallpaperSettingsRow(settingsRes.first.toColumnMap());
+    return UserWallpapersPayload(settings: settings, items: items);
+  }
+
+  @override
+  Future<UserWallpaperItem?> getWallpaperById(String wallpaperId) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        SELECT id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+        FROM user_wallpapers
+        WHERE id = @id
+        LIMIT 1
+      '''),
+      parameters: {'id': wallpaperId},
+    );
+    if (res.isEmpty) return null;
+    return _mapWallpaperRow(res.first.toColumnMap());
+  }
+
+  @override
+  Future<UserWallpaperItem> createUserWallpaper({
+    required String wallpaperId,
+    required String userId,
+    required String name,
+    required String mediaType,
+    required String mimeType,
+    required String filePath,
+    required int fileSizeBytes,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        INSERT INTO user_wallpapers (id, user_id, name, media_type, mime_type, file_path, file_size_bytes)
+        VALUES (@id, @userId, @name, @mediaType, @mimeType, @filePath, @size)
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {
+        'id': wallpaperId,
+        'userId': userId,
+        'name': name,
+        'mediaType': mediaType,
+        'mimeType': mimeType,
+        'filePath': filePath,
+        'size': fileSizeBytes,
+      },
+    );
+    await updateUserWallpaperSettings(
+      userId: userId,
+      activeWallpaperId: wallpaperId,
+      motionEnabled: mediaType == 'video' ? true : null,
+    );
+    return _mapWallpaperRow(res.first.toColumnMap());
+  }
+
+  @override
+  Future<UserWallpaperItem?> renameUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+    required String name,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        UPDATE user_wallpapers
+        SET name = @name
+        WHERE id = @id AND user_id = @userId
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {'id': wallpaperId, 'userId': userId, 'name': name},
+    );
+    if (res.isEmpty) return null;
+    return _mapWallpaperRow(res.first.toColumnMap());
+  }
+
+  @override
+  Future<UserWallpaperItem?> deleteUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        DELETE FROM user_wallpapers
+        WHERE id = @id AND user_id = @userId
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {'id': wallpaperId, 'userId': userId},
+    );
+    if (res.isEmpty) return null;
+    final deleted = _mapWallpaperRow(res.first.toColumnMap());
+    final current = await getUserWallpapers(userId);
+    if (current.settings.activeWallpaperId == wallpaperId) {
+      final fallbackId =
+          current.items.isNotEmpty ? current.items.first.id : 'none';
+      await updateUserWallpaperSettings(
+        userId: userId,
+        activeWallpaperId: fallbackId,
+      );
+    }
+    return deleted;
+  }
+
+  @override
+  Future<List<UserWallpaperItem>> clearUserWallpapers(String userId) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        DELETE FROM user_wallpapers
+        WHERE user_id = @userId
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {'userId': userId},
+    );
+    final removed = res.map((r) => _mapWallpaperRow(r.toColumnMap())).toList();
+    final current = await getUserWallpapers(userId);
+    if (removed.any((w) => w.id == current.settings.activeWallpaperId)) {
+      await updateUserWallpaperSettings(
+        userId: userId,
+        activeWallpaperId: 'none',
+      );
+    }
+    return removed;
+  }
+
+  @override
+  Future<UserWallpaperSettings> updateUserWallpaperSettings({
+    required String userId,
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) async {
+    final existingRes = await _pool.execute(
+      Sql.named('''
+        SELECT active_wallpaper_id, tone, fit_mode, motion_enabled, dim_opacity, blur_sigma, glass_opacity
+        FROM user_wallpaper_settings
+        WHERE user_id = @userId
+        LIMIT 1
+      '''),
+      parameters: {'userId': userId},
+    );
+    final prev = existingRes.isEmpty
+        ? const UserWallpaperSettings()
+        : _mapWallpaperSettingsRow(existingRes.first.toColumnMap());
+    final next = prev.copyWith(
+      activeWallpaperId: activeWallpaperId,
+      tone: tone,
+      fitMode: fitMode,
+      motionEnabled: motionEnabled,
+      dimOpacity: dimOpacity?.clamp(0.0, 0.75),
+      blurSigma: blurSigma?.clamp(0.0, 16.0),
+      glassOpacity: glassOpacity?.clamp(0.10, 0.85),
+    );
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO user_wallpaper_settings
+          (user_id, active_wallpaper_id, tone, fit_mode, motion_enabled, dim_opacity, blur_sigma, glass_opacity, updated_at)
+        VALUES
+          (@userId, @activeId, @tone, @fitMode, @motion, @dim, @blur, @glass, NOW())
+        ON CONFLICT (user_id) DO UPDATE SET
+          active_wallpaper_id = EXCLUDED.active_wallpaper_id,
+          tone = EXCLUDED.tone,
+          fit_mode = EXCLUDED.fit_mode,
+          motion_enabled = EXCLUDED.motion_enabled,
+          dim_opacity = EXCLUDED.dim_opacity,
+          blur_sigma = EXCLUDED.blur_sigma,
+          glass_opacity = EXCLUDED.glass_opacity,
+          updated_at = NOW()
+      '''),
+      parameters: {
+        'userId': userId,
+        'activeId': next.activeWallpaperId,
+        'tone': next.tone,
+        'fitMode': next.fitMode,
+        'motion': next.motionEnabled,
+        'dim': next.dimOpacity,
+        'blur': next.blurSigma,
+        'glass': next.glassOpacity,
+      },
+    );
+    return next;
+  }
+
+  TrackItem _mapExternalTrackRow(ResultRow row) {
+    final m = row.toColumnMap();
+    final id = m['id']?.toString() ?? '';
+    final sourceType = m['source_type']?.toString() ?? 'spotify';
+    return TrackItem(
+      id: id,
+      ownerUserId: '${sourceType}_catalog',
+      title: m['title']?.toString() ?? '',
+      artistId: m['artist_id']?.toString() ?? '',
+      artistName: m['artist_name']?.toString() ?? 'Artist',
+      albumId: m['album_id']?.toString() ?? '',
+      albumTitle: m['album_title']?.toString() ?? '',
+      durationMs: (m['duration_ms'] as num? ?? 180000).toInt(),
+      originalFilename: '$id.mp3',
+      mimeType: 'audio/mpeg',
+      visibility: 'public',
+      coverUrl: m['cover_url']?.toString() ?? '',
+      genreSlug: m['genre_slug']?.toString() ?? 'v-pop',
+      moodTags: const ['for_you'],
+      playCount: (m['popularity'] as num? ?? 0).toInt(),
+      isLiked: false,
+      isDownloaded: false,
+      lyrics: const [],
+      sourceType: sourceType,
+      externalStreamUrl: m['external_stream_url']?.toString() ?? '',
+      externalUrl: m['external_url']?.toString() ?? '',
+    );
+  }
+
+  @override
+  Future<void> upsertExternalTracks(List<TrackItem> tracks) async {
+    for (final t in tracks) {
+      if (t.id.trim().isEmpty) continue;
+      await _pool.execute(
+        Sql.named('''
+          INSERT INTO external_tracks_cache
+            (id, source_type, title, artist_id, artist_name, album_id, album_title,
+             duration_ms, cover_url, genre_slug, external_stream_url, external_url,
+             popularity, synced_at)
+          VALUES
+            (@id, @sourceType, @title, @artistId, @artistName, @albumId, @albumTitle,
+             @durationMs, @coverUrl, @genreSlug, @streamUrl, @externalUrl,
+             @popularity, NOW())
+          ON CONFLICT (id) DO UPDATE SET
+            title = EXCLUDED.title,
+            artist_name = EXCLUDED.artist_name,
+            album_title = EXCLUDED.album_title,
+            duration_ms = EXCLUDED.duration_ms,
+            cover_url = EXCLUDED.cover_url,
+            genre_slug = EXCLUDED.genre_slug,
+            external_stream_url = EXCLUDED.external_stream_url,
+            external_url = EXCLUDED.external_url,
+            popularity = EXCLUDED.popularity,
+            synced_at = NOW()
+        '''),
+        parameters: {
+          'id': t.id,
+          'sourceType': t.sourceType,
+          'title': t.title,
+          'artistId': t.artistId,
+          'artistName': t.artistName,
+          'albumId': t.albumId,
+          'albumTitle': t.albumTitle,
+          'durationMs': t.durationMs,
+          'coverUrl': t.coverUrl,
+          'genreSlug': t.genreSlug,
+          'streamUrl': t.externalStreamUrl,
+          'externalUrl': t.externalUrl,
+          'popularity': t.playCount,
+        },
+      );
+    }
+  }
+
+  @override
+  Future<List<TrackItem>> searchExternalTracks({
+    required String query,
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    final cleanQ = query.trim();
+    if (cleanQ.isEmpty && (genreSlug == null || genreSlug.trim().isEmpty)) {
+      return getExternalTracks(sourceType: sourceType, limit: limit);
+    }
+    final like = '%$cleanQ%';
+    final hasSource = sourceType != null && sourceType.trim().isNotEmpty;
+    final hasGenre = genreSlug != null &&
+        genreSlug.trim().isNotEmpty &&
+        genreSlug.trim().toLowerCase() != 'all';
+    final res = await _pool.execute(
+      Sql.named('''
+        SELECT id, source_type, title, artist_id, artist_name, album_id, album_title,
+               duration_ms, cover_url, genre_slug, external_stream_url, external_url, popularity
+        FROM external_tracks_cache
+        WHERE (@hasSource = FALSE OR source_type = @sourceType)
+          AND (@hasGenre = FALSE OR LOWER(genre_slug) = LOWER(@genreSlug))
+          AND (@cleanQ = '' OR title ILIKE @like OR artist_name ILIKE @like OR album_title ILIKE @like OR genre_slug ILIKE @like)
+        ORDER BY popularity DESC, synced_at DESC
+        LIMIT @lim
+      '''),
+      parameters: {
+        'hasSource': hasSource,
+        'sourceType': sourceType?.trim() ?? '',
+        'hasGenre': hasGenre,
+        'genreSlug': genreSlug?.trim() ?? '',
+        'cleanQ': cleanQ,
+        'like': like,
+        'lim': limit.clamp(1, 50),
+      },
+    );
+    return res.map(_mapExternalTrackRow).toList();
+  }
+
+  @override
+  Future<List<TrackItem>> getExternalTracks({
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    final hasSource = sourceType != null && sourceType.trim().isNotEmpty;
+    final hasGenre = genreSlug != null &&
+        genreSlug.trim().isNotEmpty &&
+        genreSlug.trim().toLowerCase() != 'all';
+    final res = await _pool.execute(
+      Sql.named('''
+        SELECT id, source_type, title, artist_id, artist_name, album_id, album_title,
+               duration_ms, cover_url, genre_slug, external_stream_url, external_url, popularity
+        FROM external_tracks_cache
+        WHERE (@hasSource = FALSE OR source_type = @sourceType)
+          AND (@hasGenre = FALSE OR LOWER(genre_slug) = LOWER(@genreSlug))
+        ORDER BY synced_at DESC, popularity DESC
+        LIMIT @lim
+      '''),
+      parameters: {
+        'hasSource': hasSource,
+        'sourceType': sourceType?.trim() ?? '',
+        'hasGenre': hasGenre,
+        'genreSlug': genreSlug?.trim() ?? '',
+        'lim': limit.clamp(1, 50),
+      },
+    );
+    return res.map(_mapExternalTrackRow).toList();
   }
 }

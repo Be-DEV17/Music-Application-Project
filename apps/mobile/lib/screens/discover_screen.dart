@@ -4,6 +4,8 @@ import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import '../widgets/dream_smooth_background.dart';
+import '../widgets/spotify_embed_sheet.dart';
 import '../widgets/track_action_sheet.dart';
 import 'settings_screen.dart';
 import 'upload_track_screen.dart';
@@ -127,8 +129,8 @@ class DiscoverScreen extends StatelessWidget {
                             controller.playTrack(combined.first, newQueue: combined);
                           },
                           style: FilledButton.styleFrom(
-                            backgroundColor: DreamColors.lime,
-                            foregroundColor: DreamColors.ink,
+                            backgroundColor: p.accent,
+                            foregroundColor: p.accentInk,
                           ),
                           icon: const Icon(Icons.play_arrow_rounded, size: 18),
                           label: const Text(
@@ -183,7 +185,12 @@ class DiscoverScreen extends StatelessWidget {
                             trailing: Icon(Icons.play_circle_filled_rounded, color: p.ink, size: 30),
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              controller.playTrack(track, newQueue: combined);
+                              playOrOpenTrack(
+                                context,
+                                controller,
+                                track,
+                                newQueue: combined,
+                              );
                             },
                           );
                         },
@@ -253,7 +260,7 @@ class DiscoverScreen extends StatelessWidget {
                 onUploadTap: () => _openUpload(context),
                 onSearchTap: () => controller.setTab(1),
                 onSettingsTap: () => _openSettings(context),
-                onAvatarTap: () => controller.setTab(4),
+                onAvatarTap: () => controller.setTab(3),
                 onPrimaryAction: () {
                   if (discover.heroMix != null) {
                     controller.playPlaylistById(discover.heroMix!.id);
@@ -348,8 +355,12 @@ class DiscoverScreen extends StatelessWidget {
                               track: track,
                               isCurrent: isCurrent,
                               isPlaying: isCurrent && controller.isPlaying,
-                              onTap: () =>
-                                  controller.playTrack(track, newQueue: recentDisplayTracks),
+                              onTap: () => playOrOpenTrack(
+                                context,
+                                controller,
+                                track,
+                                newQueue: recentDisplayTracks,
+                              ),
                               onLongPress: () => showTrackActionSheet(context, controller, track),
                             );
                           },
@@ -446,7 +457,12 @@ class DiscoverScreen extends StatelessWidget {
                     isCurrent: controller.currentTrack?.id == track.id,
                     isPlaying: controller.currentTrack?.id == track.id && controller.isPlaying,
                     durationLabel: _fmtDuration(track.durationMs),
-                    onTap: () => controller.playTrack(track, newQueue: recommendedTracks),
+                    onTap: () => playOrOpenTrack(
+                      context,
+                      controller,
+                      track,
+                      newQueue: recommendedTracks,
+                    ),
                     onPlayPressed: () {
                       if (controller.currentTrack?.id == track.id) {
                         controller.togglePlayPause();
@@ -498,7 +514,12 @@ class DiscoverScreen extends StatelessWidget {
                               rank: idx + 1,
                               track: track,
                               isCurrent: controller.currentTrack?.id == track.id,
-                              onTap: () => controller.playTrack(track, newQueue: topDownloads),
+                              onTap: () => playOrOpenTrack(
+                                context,
+                                controller,
+                                track,
+                                newQueue: topDownloads,
+                              ),
                             );
                           },
                         ),
@@ -516,7 +537,7 @@ class DiscoverScreen extends StatelessWidget {
               child: _SectionHeader(
                 title: 'Kho nhạc khả dụng',
                 actionLabel: 'Thư viện',
-                onActionTap: () => controller.setTab(3),
+                onActionTap: () => controller.setTab(2),
               ),
             ),
           ),
@@ -570,7 +591,12 @@ class DiscoverScreen extends StatelessWidget {
                     isCurrent: controller.currentTrack?.id == track.id,
                     isPlaying: controller.currentTrack?.id == track.id && controller.isPlaying,
                     durationLabel: _fmtDuration(track.durationMs),
-                    onTap: () => controller.playTrack(track, newQueue: tracks),
+                    onTap: () => playOrOpenTrack(
+                      context,
+                      controller,
+                      track,
+                      newQueue: tracks,
+                    ),
                     onPlayPressed: () {
                       if (controller.currentTrack?.id == track.id) {
                         controller.togglePlayPause();
@@ -584,7 +610,43 @@ class DiscoverScreen extends StatelessWidget {
               ),
             ),
 
-          // 6. Kho nhạc Toàn cầu (ẩn khung API key - chỉ hiển thị khi đã bật trong Settings)
+          // 5a. Kho nhạc Thịnh hành V-Pop / US-UK / K-Pop (Deezer + iTunes, nghe thử HD trực tiếp)
+          if (controller.chartTracks.isNotEmpty || controller.isChartsLoading)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 24, 18, 0),
+              sliver: SliverToBoxAdapter(
+                child: _ChartsCatalogSection(
+                  controller: controller,
+                  fmtDuration: _fmtDuration,
+                ),
+              ),
+            ),
+
+          // 5b. Kho nhạc Audius — Full bài 100% miễn phí
+          if (controller.audiusTracks.isNotEmpty || controller.isAudiusLoading)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 24, 18, 0),
+              sliver: SliverToBoxAdapter(
+                child: _AudiusCatalogSection(
+                  controller: controller,
+                  fmtDuration: _fmtDuration,
+                ),
+              ),
+            ),
+
+          // 5c. Kho nhạc Spotify (tự động hiển thị nếu có Premium Key trả về bài hát)
+          if (controller.spotifyTracks.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 24, 18, 0),
+              sliver: SliverToBoxAdapter(
+                child: _SpotifyCatalogSection(
+                  controller: controller,
+                  fmtDuration: _fmtDuration,
+                ),
+              ),
+            ),
+
+          // 6. Kho nhạc Toàn cầu (ẩn khung API key - cấu hình trong source code server)
           if (controller.isJamendoConfigured)
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(18, 24, 18, 0),
@@ -715,6 +777,8 @@ class _SpeedDialHeroBanner extends StatelessWidget {
     ];
 
     final ctaLabel = hasFeaturedTracks ? 'Phát nhanh →' : 'Tải nhạc lên ngay';
+    final wpActive =
+        DreamWallpaperScope.maybeOf(context)?.isWallpaperActive ?? false;
 
     return ClipRect(
       child: SizedBox(
@@ -723,49 +787,65 @@ class _SpeedDialHeroBanner extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Container(color: const Color(0xFF10130E)),
-            Positioned(
-              left: -36,
-              right: -36,
-              top: -40,
-              bottom: -20,
-              child: Transform.rotate(
-                angle: -12 * math.pi / 180,
-                child: GridView.builder(
-                  physics: const NeverScrollableScrollPhysics(),
-                  padding: EdgeInsets.zero,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
+            if (!wpActive) ...[
+              Container(color: const Color(0xFF10130E)),
+              Positioned(
+                left: -36,
+                right: -36,
+                top: -40,
+                bottom: -20,
+                child: Transform.rotate(
+                  angle: -12 * math.pi / 180,
+                  child: GridView.builder(
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsets.zero,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                    ),
+                    itemCount: 9,
+                    itemBuilder: (_, idx) {
+                      return Opacity(
+                        opacity: 0.72,
+                        child: DreamArtwork(
+                          seed: collageSeeds[idx],
+                          imageUrl: collageImages[idx],
+                          borderRadius: 22,
+                          icon: Icons.music_note_rounded,
+                        ),
+                      );
+                    },
                   ),
-                  itemCount: 9,
-                  itemBuilder: (_, idx) {
-                    return Opacity(
-                      opacity: 0.72,
-                      child: DreamArtwork(
-                        seed: collageSeeds[idx],
-                        imageUrl: collageImages[idx],
-                        borderRadius: 22,
-                        icon: Icons.music_note_rounded,
-                      ),
-                    );
-                  },
                 ),
               ),
-            ),
+            ],
             Container(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  begin: Alignment.topCenter,
+                  begin: Alignment.topLeft,
                   end: Alignment.bottomCenter,
-                  stops: const [0.0, 0.45, 0.85, 1.0],
-                  colors: [
-                    Colors.black.withValues(alpha: 0.56),
-                    Colors.black.withValues(alpha: 0.28),
-                    Colors.black.withValues(alpha: 0.78),
-                    p.background,
-                  ],
+                  stops: const [0.0, 0.48, 0.86, 1.0],
+                  colors: wpActive
+                      ? [
+                          Colors.black.withValues(alpha: 0.14),
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.24),
+                          Colors.transparent,
+                        ]
+                      : p.isDark
+                          ? [
+                              const Color(0xCC3B1A7A),
+                              const Color(0xA64C1D95),
+                              const Color(0xE616102B),
+                              p.background,
+                            ]
+                          : [
+                              const Color(0xD85B21B6),
+                              const Color(0xBF7C3AED),
+                              const Color(0xD84C1D95),
+                              p.background,
+                            ],
                 ),
               ),
             ),
@@ -779,17 +859,17 @@ class _SpeedDialHeroBanner extends StatelessWidget {
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.45),
+                            color: Colors.white.withValues(alpha: 0.2),
                             borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: Colors.white24),
+                            border: Border.all(color: Colors.white30),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.play_circle_filled_rounded,
-                                  color: DreamColors.lime, size: 22),
+                              Icon(Icons.auto_awesome_rounded,
+                                  color: Colors.white, size: 18),
                               SizedBox(width: 6),
                               Text(
                                 'Dream',
@@ -828,7 +908,10 @@ class _SpeedDialHeroBanner extends StatelessWidget {
                           child: Container(
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              border: Border.all(color: DreamColors.lime, width: 1.8),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                width: 1.8,
+                              ),
                             ),
                             child: DreamArtwork(
                               seed: user?.id ?? 'dream_user',
@@ -867,10 +950,8 @@ class _SpeedDialHeroBanner extends StatelessWidget {
                                 key: const Key('discover_upload_cta_btn'),
                                 onPressed: onPrimaryAction,
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: hasFeaturedTracks
-                                      ? Colors.white.withValues(alpha: 0.9)
-                                      : DreamColors.lime,
-                                  foregroundColor: DreamColors.ink,
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: DreamColors.violetDeep,
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 18, vertical: 10),
                                   shape: const StadiumBorder(),
@@ -892,7 +973,7 @@ class _SpeedDialHeroBanner extends StatelessWidget {
                           icon: Icon(
                             Icons.double_arrow_rounded,
                             size: 42,
-                            color: Colors.white.withValues(alpha: 0.65),
+                            color: Colors.white.withValues(alpha: 0.72),
                           ),
                         ),
                       ],
@@ -1054,7 +1135,7 @@ class _RecentSquareCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
                     border: isCurrent
-                        ? Border.all(color: DreamColors.lime, width: 2)
+                        ? Border.all(color: p.accent, width: 2)
                         : null,
                   ),
                   child: DreamArtwork(
@@ -1073,14 +1154,14 @@ class _RecentSquareCard extends StatelessWidget {
                     height: 32,
                     decoration: BoxDecoration(
                       color: isCurrent
-                          ? DreamColors.lime
-                          : Colors.black.withValues(alpha: 0.62),
+                          ? p.accent
+                          : DreamColors.violetDeep.withValues(alpha: 0.78),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                       size: 18,
-                      color: isCurrent ? DreamColors.ink : Colors.white,
+                      color: isCurrent ? p.accentInk : Colors.white,
                     ),
                   ),
                 ),
@@ -1209,11 +1290,11 @@ class _TopDownloadCard extends StatelessWidget {
         ? '${track.downloadCount} lượt tải'
         : 'Đã tải xuống';
     return Material(
-      color: p.surface,
+      color: p.surfaceGlass,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(
-          color: isCurrent ? DreamColors.lime : p.border,
+          color: isCurrent ? p.accent : p.border,
           width: isCurrent ? 1.5 : 1,
         ),
       ),
@@ -1241,13 +1322,13 @@ class _TopDownloadCard extends StatelessWidget {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: DreamColors.lime,
+                          color: p.accent,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           '#$rank',
-                          style: const TextStyle(
-                            color: DreamColors.ink,
+                          style: TextStyle(
+                            color: p.accentInk,
                             fontSize: 10,
                             fontWeight: FontWeight.w900,
                           ),
@@ -1285,7 +1366,7 @@ class _TopDownloadCard extends StatelessWidget {
                           Icon(
                             Icons.download_done_rounded,
                             size: 13,
-                            color: p.isDark ? DreamColors.lime : const Color(0xFF4F7B12),
+                            color: p.accent,
                           ),
                           const SizedBox(width: 4),
                           Expanded(
@@ -1296,7 +1377,7 @@ class _TopDownloadCard extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: p.isDark ? DreamColors.lime : const Color(0xFF4F7B12),
+                                color: p.accent,
                               ),
                             ),
                           ),
@@ -1344,11 +1425,11 @@ class _TrackRowCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 9),
       child: Material(
-        color: p.surface,
+        color: p.surfaceGlass,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           side: BorderSide(
-            color: isCurrent ? DreamColors.lime : p.border,
+            color: isCurrent ? p.accent : p.border,
             width: isCurrent ? 1.5 : 1,
           ),
         ),
@@ -1397,7 +1478,7 @@ class _TrackRowCard extends StatelessWidget {
                   isPlaying
                       ? Icons.pause_circle_filled_rounded
                       : Icons.play_circle_filled_rounded,
-                  color: isCurrent ? DreamColors.lime : p.ink,
+                  color: isCurrent ? p.accent : p.ink,
                   size: 32,
                 ),
                 onPressed: onPlayPressed,
@@ -1497,13 +1578,13 @@ class _JamendoGlobalTracksSection extends StatelessWidget {
                 label: Text(label),
                 selected: active,
                 showCheckmark: false,
-                selectedColor: DreamColors.lime,
-                backgroundColor: p.surfaceSoft,
+                selectedColor: p.accent,
+                backgroundColor: p.surfaceGlass,
                 side: BorderSide(color: active ? Colors.transparent : p.border),
                 labelStyle: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: active ? DreamColors.ink : p.ink,
+                  color: active ? p.accentInk : p.ink,
                 ),
                 onSelected: (_) => controller.loadGlobalCatalog(tag: slug),
               );
@@ -1535,7 +1616,323 @@ class _JamendoGlobalTracksSection extends StatelessWidget {
               isCurrent: isCurrent,
               isPlaying: isCurrent && controller.isPlaying,
               durationLabel: fmtDuration(track.durationMs),
-              onTap: () => controller.playTrack(track, newQueue: items),
+              onTap: () => playOrOpenTrack(
+                context,
+                controller,
+                track,
+                newQueue: items,
+              ),
+              onPlayPressed: () {
+                if (isCurrent) {
+                  controller.togglePlayPause();
+                } else {
+                  controller.playTrack(track, newQueue: items);
+                }
+              },
+              onMorePressed: () => showTrackActionSheet(context, controller, track),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class _SpotifyCatalogSection extends StatelessWidget {
+  const _SpotifyCatalogSection({
+    required this.controller,
+    required this.fmtDuration,
+  });
+
+  final DreamAppController controller;
+  final String Function(int ms) fmtDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    const genres = [
+      ('v-pop', 'V-Pop'),
+      ('us-uk', 'US-UK'),
+      ('k-pop', 'K-Pop'),
+      ('chill-lofi', 'Chill / Lo-fi'),
+      ('indie', 'Indie'),
+      ('ballad', 'Ballad'),
+    ];
+    final p = context.dream;
+    final items = controller.spotifyTracks;
+
+    return Column(
+      key: const Key('discover_spotify_section'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionHeader(
+          title: 'Khám phá từ Spotify',
+          subtitle: 'Đồng bộ trực tiếp với CSDL • Thị trường ${controller.spotifyMarket}',
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: genres.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final (slug, label) = genres[idx];
+              final active = controller.selectedSpotifyGenre == slug;
+              return ChoiceChip(
+                key: Key('spotify_genre_$slug'),
+                label: Text(label),
+                selected: active,
+                showCheckmark: false,
+                selectedColor: const Color(0xFF1DB954),
+                backgroundColor: p.surfaceGlass,
+                side: BorderSide(color: active ? Colors.transparent : p.border),
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: active ? Colors.black : p.ink,
+                ),
+                onSelected: (_) => controller.loadSpotifyCatalog(genre: slug),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (controller.isSpotifyLoading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Chưa có bài hát Spotify cho thể loại này.',
+              style: TextStyle(color: p.muted),
+            ),
+          )
+        else
+          ...items.map((track) {
+            final isCurrent = controller.currentTrack?.id == track.id;
+            return _TrackRowCard(
+              key: Key('spotify_track_${track.id}'),
+              track: track,
+              badgeText: 'Spotify',
+              badgeIcon: Icons.graphic_eq_rounded,
+              isCurrent: isCurrent,
+              isPlaying: isCurrent && controller.isPlaying,
+              durationLabel: fmtDuration(track.durationMs),
+              onTap: () => playOrOpenTrack(
+                context,
+                controller,
+                track,
+                newQueue: items,
+              ),
+              onPlayPressed: () => playOrOpenTrack(
+                context,
+                controller,
+                track,
+                newQueue: items,
+              ),
+              onMorePressed: () => showSpotifyPlayerSheet(context, track),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class _ChartsCatalogSection extends StatelessWidget {
+  const _ChartsCatalogSection({
+    required this.controller,
+    required this.fmtDuration,
+  });
+
+  final DreamAppController controller;
+  final String Function(int ms) fmtDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    const genres = [
+      ('v-pop', 'V-Pop'),
+      ('us-uk', 'US-UK'),
+      ('k-pop', 'K-Pop'),
+      ('indie-viet', 'Indie Việt'),
+      ('chill-lofi', 'Chill / Lo-fi'),
+      ('ballad', 'Ballad'),
+    ];
+    final p = context.dream;
+    final items = controller.chartTracks;
+
+    return Column(
+      key: const Key('discover_charts_section'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionHeader(
+          title: 'Thịnh hành V-Pop / Quốc tế',
+          subtitle: 'Deezer & iTunes • Ảnh bìa HD & nghe thử trực tiếp',
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: genres.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final (slug, label) = genres[idx];
+              final active = controller.selectedChartGenre == slug;
+              return ChoiceChip(
+                key: Key('chart_genre_$slug'),
+                label: Text(label),
+                selected: active,
+                showCheckmark: false,
+                selectedColor: p.accent,
+                backgroundColor: p.surfaceGlass,
+                side: BorderSide(color: active ? Colors.transparent : p.border),
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: active ? p.accentInk : p.ink,
+                ),
+                onSelected: (_) => controller.loadChartsCatalog(genre: slug),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (controller.isChartsLoading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Chưa có bài hát thịnh hành cho thể loại này.',
+              style: TextStyle(color: p.muted),
+            ),
+          )
+        else
+          ...items.take(8).map((track) {
+            final isCurrent = controller.currentTrack?.id == track.id;
+            return _TrackRowCard(
+              key: Key('chart_track_${track.id}'),
+              track: track,
+              badgeText: '30s HD',
+              badgeIcon: Icons.trending_up_rounded,
+              isCurrent: isCurrent,
+              isPlaying: isCurrent && controller.isPlaying,
+              durationLabel: fmtDuration(track.durationMs),
+              onTap: () => playOrOpenTrack(
+                context,
+                controller,
+                track,
+                newQueue: items,
+              ),
+              onPlayPressed: () {
+                if (isCurrent) {
+                  controller.togglePlayPause();
+                } else {
+                  controller.playTrack(track, newQueue: items);
+                }
+              },
+              onMorePressed: () => showTrackActionSheet(context, controller, track),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class _AudiusCatalogSection extends StatelessWidget {
+  const _AudiusCatalogSection({
+    required this.controller,
+    required this.fmtDuration,
+  });
+
+  final DreamAppController controller;
+  final String Function(int ms) fmtDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    const genres = [
+      ('all', 'Trending'),
+      ('electronic', 'Electronic'),
+      ('pop', 'Pop'),
+      ('hiphop-rap', 'Hip-Hop/Rap'),
+      ('lofi', 'Lo-Fi'),
+      ('rnb-soul', 'R&B/Soul'),
+    ];
+    final p = context.dream;
+    final items = controller.audiusTracks;
+
+    return Column(
+      key: const Key('discover_audius_section'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionHeader(
+          title: 'Audius — Nghe trọn bài Miễn phí',
+          subtitle: 'Phát Full bài 100% không giới hạn • Đồng bộ CSDL',
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: genres.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final (slug, label) = genres[idx];
+              final active = controller.selectedAudiusGenre == slug;
+              return ChoiceChip(
+                key: Key('audius_genre_$slug'),
+                label: Text(label),
+                selected: active,
+                showCheckmark: false,
+                selectedColor: const Color(0xFFCC0FE0),
+                backgroundColor: p.surfaceGlass,
+                side: BorderSide(color: active ? Colors.transparent : p.border),
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: active ? Colors.white : p.ink,
+                ),
+                onSelected: (_) => controller.loadAudiusCatalog(genre: slug),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (controller.isAudiusLoading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Chưa có bài hát Audius cho thể loại này.',
+              style: TextStyle(color: p.muted),
+            ),
+          )
+        else
+          ...items.take(8).map((track) {
+            final isCurrent = controller.currentTrack?.id == track.id;
+            return _TrackRowCard(
+              key: Key('audius_track_${track.id}'),
+              track: track,
+              badgeText: 'FULL',
+              badgeIcon: Icons.audiotrack_rounded,
+              isCurrent: isCurrent,
+              isPlaying: isCurrent && controller.isPlaying,
+              durationLabel: fmtDuration(track.durationMs),
+              onTap: () => playOrOpenTrack(
+                context,
+                controller,
+                track,
+                newQueue: items,
+              ),
               onPlayPressed: () {
                 if (isCurrent) {
                   controller.togglePlayPause();

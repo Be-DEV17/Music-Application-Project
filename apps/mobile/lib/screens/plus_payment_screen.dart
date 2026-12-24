@@ -310,8 +310,8 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
             key: const Key('generate_qr_order_btn'),
             onPressed: widget.controller.isBillingBusy ? null : _handleCreateOrder,
             style: ElevatedButton.styleFrom(
-              backgroundColor: DreamColors.lime,
-              foregroundColor: DreamColors.ink,
+              backgroundColor: DreamColors.violet,
+              foregroundColor: Colors.white,
               shape: const StadiumBorder(),
               elevation: 0,
             ),
@@ -346,10 +346,10 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
               width: 68,
               height: 68,
               decoration: const BoxDecoration(
-                color: DreamColors.lime,
+                color: DreamColors.violet,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.check_rounded, size: 38, color: DreamColors.ink),
+              child: const Icon(Icons.check_rounded, size: 38, color: Colors.white),
             ),
             const SizedBox(height: 16),
             const Text(
@@ -373,8 +373,8 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   Navigator.of(context).pop();
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: DreamColors.lime,
-                  foregroundColor: DreamColors.ink,
+                  backgroundColor: Colors.white,
+                  foregroundColor: DreamColors.violetDeep,
                   shape: const StadiumBorder(),
                   elevation: 0,
                 ),
@@ -407,13 +407,13 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: DreamColors.lime,
+                      color: DreamColors.violet,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
                       order.paymentMethod == 'momo_qr' ? 'MOMO QR' : 'VIETQR 24/7',
                       style: const TextStyle(
-                        color: DreamColors.ink,
+                        color: Colors.white,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -426,7 +426,7 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: DreamColors.lime,
+                        color: DreamColors.orchid,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -509,8 +509,8 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                     await widget.controller.confirmQrOrder();
                   },
             style: ElevatedButton.styleFrom(
-              backgroundColor: DreamColors.lime,
-              foregroundColor: DreamColors.ink,
+              backgroundColor: DreamColors.violet,
+              foregroundColor: Colors.white,
               shape: const StadiumBorder(),
               elevation: 0,
             ),

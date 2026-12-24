@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../models/dream_models.dart';
 import '../services/dream_api_client.dart';
@@ -7,6 +8,70 @@ import '../services/dream_file_downloader.dart';
 import '../services/dream_session_storage.dart';
 
 enum DreamRepeatMode { off, all, one }
+
+class DreamCustomWallpaper {
+  DreamCustomWallpaper({
+    required this.id,
+    required this.name,
+    this.base64Data = '',
+    this.mediaUrl = '',
+    this.isVideo = false,
+    Uint8List? bytes,
+  }) : _cachedBytes = bytes;
+
+  final String id;
+  final String name;
+  final String base64Data;
+  final String mediaUrl;
+  final bool isVideo;
+  Uint8List? _cachedBytes;
+
+  bool get hasLocalBytes =>
+      (_cachedBytes != null && _cachedBytes!.isNotEmpty) ||
+      base64Data.isNotEmpty;
+  bool get hasRemoteUrl => mediaUrl.isNotEmpty;
+
+  Uint8List get bytes => _cachedBytes ??=
+      base64Data.isEmpty ? Uint8List(0) : base64Decode(base64Data);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'base64Data': base64Data,
+        'mediaUrl': mediaUrl,
+        'isVideo': isVideo,
+      };
+
+  static DreamCustomWallpaper? fromJson(Map<String, dynamic> json) {
+    final id = json['id']?.toString() ?? '';
+    final name = json['name']?.toString() ?? 'Ảnh nền';
+    final b64 = json['base64Data']?.toString() ?? '';
+    final url = json['mediaUrl']?.toString() ?? '';
+    final isVideo = json['isVideo'] == true || json['mediaType'] == 'video';
+    if (id.isEmpty || (b64.isEmpty && url.isEmpty)) return null;
+    try {
+      final decoded = b64.isNotEmpty ? base64Decode(b64) : null;
+      return DreamCustomWallpaper(
+        id: id,
+        name: name,
+        base64Data: b64,
+        mediaUrl: url,
+        isVideo: isVideo,
+        bytes: decoded,
+      );
+    } catch (_) {
+      if (url.isNotEmpty) {
+        return DreamCustomWallpaper(
+          id: id,
+          name: name,
+          mediaUrl: url,
+          isVideo: isVideo,
+        );
+      }
+      return null;
+    }
+  }
+}
 
 class DreamAppController extends ChangeNotifier {
   DreamAppController({
@@ -31,12 +96,42 @@ class DreamAppController extends ChangeNotifier {
 
   bool isDarkMode;
   int currentTabIndex = 0;
+
+  // Personalization / Custom Wallpaper state (ATK Obsidian Glass + Live Video)
+  static const String presetTipsyGoddessId = 'video_tipsy_goddess';
+
+  String wallpaperId = 'none'; // 'none' | 'obsidian' | 'video_tipsy_goddess' | custom id
+  String wallpaperTone = 'obsidian'; // 'obsidian' | 'warm' | 'violet'
+  String wallpaperFit = 'cover'; // 'cover' (Fill tràn khung) | 'contain' (Vừa khung) | 'fill' (Ép khít)
+  bool wallpaperMotionEnabled = true; // true = Nền động (Video), false = Ảnh tĩnh
+  double wallpaperDim = 0.14;
+  double wallpaperBlur = 0.0;
+  double wallpaperGlass = 0.42;
+  bool hideSearchCategories = false;
+  List<DreamCustomWallpaper> customWallpapers = const [];
+
+  DreamCustomWallpaper? get activeCustomWallpaper {
+    for (final w in customWallpapers) {
+      if (w.id == wallpaperId) return w;
+    }
+    return null;
+  }
+
+  bool get isVideoPresetActive => wallpaperId == presetTipsyGoddessId;
+
+  bool get isCurrentWallpaperVideo =>
+      isVideoPresetActive || (activeCustomWallpaper?.isVideo ?? false);
+
+  bool get isWallpaperActive =>
+      wallpaperId == 'obsidian' ||
+      isVideoPresetActive ||
+      activeCustomWallpaper != null;
   bool isLoading = false;
   bool isConnected = false;
   bool isUploading = false;
   bool _isRefreshing = false;
   bool _hasLoadedSecondary = false;
-  final List<int> tabRefreshEpochs = [0, 0, 0, 0, 0];
+  final List<int> tabRefreshEpochs = [0, 0, 0, 0];
   String? errorMessage;
 
   String selectedMood = 'for_you';
@@ -61,9 +156,29 @@ class DreamAppController extends ChangeNotifier {
 
   String searchQuery = '';
   List<DreamTrack> searchTracks = const [];
+  List<DreamTrack> chartSearchTracks = const [];
+  List<DreamTrack> audiusSearchTracks = const [];
+  List<DreamTrack> spotifySearchTracks = const [];
   List<DreamTrack> globalSearchTracks = const [];
   List<DreamPlaylist> searchPlaylists = const [];
   DreamTrack? recognizedTrack;
+
+  // Deezer + iTunes V-Pop / US-UK / K-Pop catalog (0 key, 0 premium, synced to DB)
+  bool isChartsLoading = false;
+  String selectedChartGenre = 'v-pop';
+  List<DreamTrack> chartTracks = const [];
+
+  // Audius Open API full-length tracks catalog (100% free full tracks, synced to DB)
+  bool isAudiusLoading = false;
+  String selectedAudiusGenre = 'all';
+  List<DreamTrack> audiusTracks = const [];
+
+  // Spotify Web API catalog state (configured strictly in backend source code / .env)
+  bool isSpotifyConfigured = false;
+  bool isSpotifyLoading = false;
+  String spotifyMarket = 'VN';
+  String selectedSpotifyGenre = 'v-pop';
+  List<DreamTrack> spotifyTracks = const [];
 
   // Global Jamendo CC catalog state
   bool isJamendoConfigured = false;
@@ -165,6 +280,7 @@ class DreamAppController extends ChangeNotifier {
   StreamSubscription<void>? _completedSub;
   Timer? _roomPollTimer;
   Timer? _sleepTimer;
+  Timer? _wallpaperSettingsSyncTimer;
   DateTime? sleepTimerEndsAt;
   DateTime? _trackPlayStartedAt;
   bool _playMilestoneRecorded = false;
@@ -177,7 +293,10 @@ class DreamAppController extends ChangeNotifier {
     _posSub = audioPlayer.positionStream.listen((pos) {
       if (_isDisposed) return;
       final ms = pos.inMilliseconds;
-      positionMsNotifier.value = ms;
+      // Throttle slider/lyrics ticks to ~4Hz to avoid redundant 60fps widget rebuilds
+      if (ms == 0 || (ms - positionMsNotifier.value).abs() >= 250) {
+        positionMsNotifier.value = ms;
+      }
       final track = currentTrack;
       if (!_playMilestoneRecorded &&
           track != null &&
@@ -273,6 +392,441 @@ class DreamAppController extends ChangeNotifier {
 
   Future<void> toggleDarkMode() => setDarkMode(!isDarkMode);
 
+  String? get _activeWallpaperOwnerKey {
+    final uid = user?.id.trim() ?? '';
+    return uid.isEmpty ? null : uid;
+  }
+
+  void _clearInMemoryWallpaperState() {
+    _wallpaperSettingsSyncTimer?.cancel();
+    wallpaperId = 'none';
+    wallpaperTone = 'obsidian';
+    wallpaperFit = 'cover';
+    wallpaperMotionEnabled = true;
+    wallpaperDim = 0.14;
+    wallpaperBlur = 0.0;
+    wallpaperGlass = 0.42;
+    hideSearchCategories = false;
+    customWallpapers = const [];
+  }
+
+  Future<void> _persistWallpaperConfig() async {
+    try {
+      final persistableWallpapers = customWallpapers
+          .where((w) => !w.isVideo || w.hasRemoteUrl)
+          .map((w) => w.toJson())
+          .toList();
+      final persistedId =
+          ((activeCustomWallpaper?.isVideo ?? false) &&
+                  !(activeCustomWallpaper?.hasRemoteUrl ?? false))
+              ? presetTipsyGoddessId
+              : wallpaperId;
+      final payload = jsonEncode({
+        'wallpaperId': persistedId,
+        'wallpaperTone': wallpaperTone,
+        'wallpaperFit': wallpaperFit,
+        'wallpaperMotionEnabled': wallpaperMotionEnabled,
+        'wallpaperDim': wallpaperDim,
+        'wallpaperBlur': wallpaperBlur,
+        'wallpaperGlass': wallpaperGlass,
+        'hideSearchCategories': hideSearchCategories,
+        'customWallpapers': persistableWallpapers,
+      });
+      await sessionStorage.saveWallpaperConfigJson(
+        payload,
+        userId: _activeWallpaperOwnerKey,
+      );
+    } catch (_) {
+      // Ignore storage quota errors gracefully
+    }
+  }
+
+  void _applyServerWallpaperPayload(Map<String, dynamic> data) {
+    final rawItems = data['items'];
+    if (rawItems is List) {
+      final remoteList = <DreamCustomWallpaper>[];
+      for (final raw in rawItems) {
+        if (raw is Map<String, dynamic>) {
+          final rawUrl = raw['mediaUrl']?.toString() ?? '';
+          final resolvedUrl = rawUrl.isNotEmpty ? api.resolveMediaUrl(rawUrl) : '';
+          final parsed = DreamCustomWallpaper.fromJson({
+            ...raw,
+            'mediaUrl': resolvedUrl,
+          });
+          if (parsed != null) remoteList.add(parsed);
+        }
+      }
+      customWallpapers = remoteList;
+    }
+    final s = data['settings'];
+    if (s is Map<String, dynamic>) {
+      final nextId = s['activeWallpaperId']?.toString() ?? 'none';
+      if (nextId == 'none' ||
+          nextId == 'obsidian' ||
+          nextId == presetTipsyGoddessId ||
+          customWallpapers.any((w) => w.id == nextId)) {
+        wallpaperId = nextId;
+      } else {
+        wallpaperId = 'none';
+      }
+      final tone = s['tone']?.toString();
+      if (tone == 'obsidian' || tone == 'warm' || tone == 'violet') {
+        wallpaperTone = tone!;
+      }
+      final fit = s['fitMode']?.toString();
+      if (fit == 'cover' || fit == 'contain' || fit == 'fill') {
+        wallpaperFit = fit!;
+      }
+      if (s['motionEnabled'] is bool) {
+        wallpaperMotionEnabled = s['motionEnabled'] as bool;
+      }
+      final dim = (s['dimOpacity'] as num?)?.toDouble();
+      if (dim != null) wallpaperDim = dim.clamp(0.0, 0.75);
+      final blur = (s['blurSigma'] as num?)?.toDouble();
+      if (blur != null) wallpaperBlur = blur.clamp(0.0, 16.0);
+      final glass = (s['glassOpacity'] as num?)?.toDouble();
+      if (glass != null) wallpaperGlass = glass.clamp(0.10, 0.85);
+    }
+  }
+
+  /// Syncs multi-device wallpapers & personalization settings from PostgreSQL server.
+  Future<void> syncWallpapersFromServer() async {
+    if (!isConnected || user == null || _isDisposed) return;
+    final expectedOwner = _activeWallpaperOwnerKey;
+    try {
+      final data = await api.getWallpapers();
+      if (_isDisposed || _activeWallpaperOwnerKey != expectedOwner) return;
+      _applyServerWallpaperPayload(data);
+      notifyListeners();
+      await _persistWallpaperConfig();
+    } catch (_) {
+      // Keep local cached wallpaper seamlessly if offline or older server
+    }
+  }
+
+  void _scheduleWallpaperSettingsSync() {
+    if (!isConnected || user == null || _isDisposed) return;
+    final expectedOwner = _activeWallpaperOwnerKey;
+    _wallpaperSettingsSyncTimer?.cancel();
+    _wallpaperSettingsSyncTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!isConnected ||
+          user == null ||
+          _isDisposed ||
+          _activeWallpaperOwnerKey != expectedOwner) {
+        return;
+      }
+      unawaited(
+        api
+            .updateWallpaperSettings(
+              activeWallpaperId: wallpaperId,
+              tone: wallpaperTone,
+              fitMode: wallpaperFit,
+              motionEnabled: wallpaperMotionEnabled,
+              dimOpacity: wallpaperDim,
+              blurSigma: wallpaperBlur,
+              glassOpacity: wallpaperGlass,
+            )
+            .then((_) {}, onError: (_) {}),
+      );
+    });
+  }
+
+  Future<void> _restoreWallpaperConfig({String? userId}) async {
+    _clearInMemoryWallpaperState();
+    final raw = await sessionStorage.readWallpaperConfigJson(
+      userId: userId ?? _activeWallpaperOwnerKey,
+    );
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return;
+      final list = <DreamCustomWallpaper>[];
+      final rawItems = decoded['customWallpapers'];
+      if (rawItems is List) {
+        for (final item in rawItems) {
+          if (item is Map<String, dynamic>) {
+            final parsed = DreamCustomWallpaper.fromJson(item);
+            if (parsed != null) list.add(parsed);
+          }
+        }
+      }
+      customWallpapers = list;
+      final savedId = decoded['wallpaperId']?.toString() ?? 'none';
+      if (savedId == 'none' ||
+          savedId == 'obsidian' ||
+          savedId == presetTipsyGoddessId ||
+          list.any((w) => w.id == savedId)) {
+        wallpaperId = savedId;
+      } else {
+        wallpaperId = 'none';
+      }
+      final savedTone = decoded['wallpaperTone']?.toString() ?? 'obsidian';
+      if (savedTone == 'obsidian' ||
+          savedTone == 'warm' ||
+          savedTone == 'violet') {
+        wallpaperTone = savedTone;
+      }
+      final savedFit = decoded['wallpaperFit']?.toString() ?? 'cover';
+      if (savedFit == 'contain' || savedFit == 'cover' || savedFit == 'fill') {
+        wallpaperFit = savedFit;
+      }
+      if (decoded['wallpaperMotionEnabled'] is bool) {
+        wallpaperMotionEnabled = decoded['wallpaperMotionEnabled'] as bool;
+      }
+      final dim = (decoded['wallpaperDim'] as num?)?.toDouble();
+      if (dim != null) wallpaperDim = dim.clamp(0.0, 0.75);
+      final blur = (decoded['wallpaperBlur'] as num?)?.toDouble();
+      if (blur != null) wallpaperBlur = blur.clamp(0.0, 16.0);
+      final glass = (decoded['wallpaperGlass'] as num?)?.toDouble();
+      if (glass != null) wallpaperGlass = glass.clamp(0.10, 0.85);
+      if (decoded['hideSearchCategories'] is bool) {
+        hideSearchCategories = decoded['hideSearchCategories'] as bool;
+      }
+    } catch (_) {}
+  }
+
+  static int _localWallpaperSeq = 0;
+
+  /// Adds an uploaded photo (syncs to PostgreSQL server when signed in, or saves locally).
+  Future<String?> addCustomWallpaper({
+    required String name,
+    required Uint8List bytes,
+  }) async {
+    if (bytes.isEmpty) return 'Ảnh trống hoặc không đọc được.';
+    final maxBytes = isConnected ? 8 * 1024 * 1024 : 3 * 1024 * 1024;
+    if (bytes.length > maxBytes) {
+      final mb = (maxBytes / (1024 * 1024)).round();
+      return 'Ảnh vượt quá $mb MB. Vui lòng chọn ảnh nhẹ hơn để hiển thị mượt.';
+    }
+    final cleanName = name.replaceAll(RegExp(r'\.[^.]+$'), '').trim();
+    if (isConnected && user != null) {
+      try {
+        final data = await api.uploadWallpaper(
+          bytes: bytes,
+          filename: name.contains('.') ? name : '$cleanName.jpg',
+          name: cleanName.isEmpty ? 'Ảnh nền của tôi' : cleanName,
+        );
+        _applyServerWallpaperPayload(data);
+        notifyListeners();
+        await _persistWallpaperConfig();
+        return null;
+      } on DreamApiException catch (e) {
+        return e.message;
+      } catch (_) {
+        // Fallback to local storage if server unreachable
+      }
+    }
+    final id = 'wp_${DateTime.now().millisecondsSinceEpoch}_${++_localWallpaperSeq}';
+    final wp = DreamCustomWallpaper(
+      id: id,
+      name: cleanName.isEmpty ? 'Ảnh nền của tôi' : cleanName,
+      base64Data: base64Encode(bytes),
+      isVideo: false,
+      bytes: bytes,
+    );
+    customWallpapers = [wp, ...customWallpapers].take(5).toList();
+    wallpaperId = id;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    return null;
+  }
+
+  /// Adds an uploaded MP4/WebM video (syncs to PostgreSQL server when signed in).
+  Future<String?> addCustomVideoWallpaper({
+    required String name,
+    required Uint8List bytes,
+  }) async {
+    if (bytes.isEmpty) return 'Video trống hoặc không đọc được.';
+    if (bytes.length > 45 * 1024 * 1024) {
+      return 'Video vượt quá 45 MB. Vui lòng chọn video nhẹ hơn để phát mượt.';
+    }
+    final cleanName = name.replaceAll(RegExp(r'\.[^.]+$'), '').trim();
+    if (isConnected && user != null) {
+      try {
+        final data = await api.uploadWallpaper(
+          bytes: bytes,
+          filename: name.contains('.') ? name : '$cleanName.mp4',
+          name: cleanName.isEmpty ? 'Video nền của tôi' : cleanName,
+        );
+        _applyServerWallpaperPayload(data);
+        wallpaperMotionEnabled = true;
+        notifyListeners();
+        await _persistWallpaperConfig();
+        return null;
+      } on DreamApiException catch (e) {
+        return e.message;
+      } catch (_) {
+        // Fallback to local in-session video if server unreachable
+      }
+    }
+    final id = 'wpv_${DateTime.now().millisecondsSinceEpoch}_${++_localWallpaperSeq}';
+    final wp = DreamCustomWallpaper(
+      id: id,
+      name: cleanName.isEmpty ? 'Video nền của tôi' : cleanName,
+      base64Data: '',
+      isVideo: true,
+      bytes: bytes,
+    );
+    customWallpapers = [wp, ...customWallpapers].take(5).toList();
+    wallpaperId = id;
+    wallpaperMotionEnabled = true;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    return null;
+  }
+
+  Future<void> selectWallpaper(String id) async {
+    if (wallpaperId == id) return;
+    wallpaperId = id;
+    if (id == presetTipsyGoddessId || (activeCustomWallpaper?.isVideo ?? false)) {
+      wallpaperMotionEnabled = true;
+    }
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> removeCustomWallpaper(String id) async {
+    final target = customWallpapers.where((w) => w.id == id).firstOrNull;
+    if (isConnected && user != null && (target?.hasRemoteUrl ?? false)) {
+      try {
+        final data = await api.deleteWallpaper(id);
+        _applyServerWallpaperPayload(data);
+        notifyListeners();
+        await _persistWallpaperConfig();
+        return;
+      } catch (_) {}
+    }
+    customWallpapers = customWallpapers.where((w) => w.id != id).toList();
+    if (wallpaperId == id) {
+      wallpaperId = customWallpapers.isNotEmpty ? customWallpapers.first.id : 'none';
+    }
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> renameCustomWallpaper(String id, String nextName) async {
+    final trimmed = nextName.trim();
+    if (trimmed.isEmpty) return;
+    final target = customWallpapers.where((w) => w.id == id).firstOrNull;
+    if (isConnected && user != null && (target?.hasRemoteUrl ?? false)) {
+      try {
+        await api.renameWallpaper(id, trimmed);
+      } catch (_) {}
+    }
+    var changed = false;
+    customWallpapers = customWallpapers.map((w) {
+      if (w.id != id) return w;
+      changed = true;
+      return DreamCustomWallpaper(
+        id: w.id,
+        name: trimmed,
+        base64Data: w.base64Data,
+        mediaUrl: w.mediaUrl,
+        isVideo: w.isVideo,
+        bytes: w.hasLocalBytes ? w.bytes : null,
+      );
+    }).toList();
+    if (!changed) return;
+    notifyListeners();
+    await _persistWallpaperConfig();
+  }
+
+  Future<void> clearAllCustomWallpapers() async {
+    if (isConnected && user != null) {
+      try {
+        final data = await api.clearWallpapers();
+        _applyServerWallpaperPayload(data);
+        notifyListeners();
+        await _persistWallpaperConfig();
+        return;
+      } catch (_) {}
+    }
+    final wasCustom = activeCustomWallpaper != null;
+    customWallpapers = const [];
+    if (wasCustom) {
+      wallpaperId = 'none';
+    }
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> setWallpaperTone(String tone) async {
+    if (wallpaperTone == tone) return;
+    wallpaperTone = tone;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> setWallpaperFit(String fit) async {
+    if (wallpaperFit == fit) return;
+    wallpaperFit = fit;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> setWallpaperDim(double value) async {
+    final next = value.clamp(0.0, 0.75);
+    if ((wallpaperDim - next).abs() < 0.001) return;
+    wallpaperDim = next;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> setWallpaperBlur(double value) async {
+    final next = value.clamp(0.0, 16.0);
+    if ((wallpaperBlur - next).abs() < 0.05) return;
+    wallpaperBlur = next;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> setWallpaperGlass(double value) async {
+    final next = value.clamp(0.10, 0.85);
+    if ((wallpaperGlass - next).abs() < 0.005) return;
+    wallpaperGlass = next;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> setHideSearchCategories(bool hide) async {
+    if (hideSearchCategories == hide) return;
+    hideSearchCategories = hide;
+    notifyListeners();
+    await _persistWallpaperConfig();
+  }
+
+  Future<void> toggleHideSearchCategories() =>
+      setHideSearchCategories(!hideSearchCategories);
+
+  Future<void> setWallpaperMotionEnabled(bool enabled) async {
+    if (wallpaperMotionEnabled == enabled) return;
+    wallpaperMotionEnabled = enabled;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
+  Future<void> resetWallpaperToDefault() async {
+    wallpaperId = 'none';
+    wallpaperTone = 'obsidian';
+    wallpaperFit = 'cover';
+    wallpaperMotionEnabled = true;
+    wallpaperDim = 0.14;
+    wallpaperBlur = 0.0;
+    wallpaperGlass = 0.42;
+    notifyListeners();
+    await _persistWallpaperConfig();
+    _scheduleWallpaperSettingsSync();
+  }
+
   Future<void> setServerBaseUrl(String nextUrl) async {
     api.setBaseUrl(nextUrl);
     notifyListeners();
@@ -295,6 +849,9 @@ class DreamAppController extends ChangeNotifier {
         'one' => DreamRepeatMode.one,
         _ => DreamRepeatMode.off,
       };
+    }
+    if (!isAuthenticated) {
+      await _restoreWallpaperConfig(userId: null);
     }
     if (!_isDisposed) notifyListeners();
 
@@ -453,6 +1010,7 @@ class DreamAppController extends ChangeNotifier {
     jamendoMessage = null;
     activeQrOrder = null;
     currentTabIndex = 0;
+    _clearInMemoryWallpaperState();
     notifyListeners();
   }
 
@@ -464,12 +1022,14 @@ class DreamAppController extends ChangeNotifier {
   }
 
   Future<void> _loadAuthenticatedWorkspace() async {
+    await _restoreWallpaperConfig(userId: user?.id);
     final results = await Future.wait([
       api.getDiscover(mood: selectedMood),
       api.getGenres(),
       api.getRecentSearch(),
       api.getLibrary(type: libraryFilter, sort: librarySort),
       api.getMyUploadedTracks(),
+      syncWallpapersFromServer(),
     ]);
     discoverData = results[0] as DreamDiscoverData;
     _discoverMoodCache[selectedMood] = discoverData!;
@@ -508,12 +1068,34 @@ class DreamAppController extends ChangeNotifier {
     } catch (_) {
       availableRooms = const [];
     }
-    try {
-      final global = await api.getGlobalCatalog(tag: selectedGlobalTag);
-      isJamendoConfigured = global.configured;
-      globalTracks = global.items;
-      jamendoMessage = global.message;
-    } catch (_) {}
+    await Future.wait([
+      () async {
+        try {
+          chartTracks = await api.getChartsCatalog(genre: selectedChartGenre);
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          audiusTracks = await api.getAudiusCatalog(genre: selectedAudiusGenre);
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          final sp = await api.getSpotifyCatalog(genre: selectedSpotifyGenre);
+          isSpotifyConfigured = sp.configured;
+          spotifyMarket = sp.market;
+          spotifyTracks = sp.items;
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          final global = await api.getGlobalCatalog(tag: selectedGlobalTag);
+          isJamendoConfigured = global.configured;
+          globalTracks = global.items;
+          jamendoMessage = global.message;
+        } catch (_) {}
+      }(),
+    ]);
     if (!_isDisposed) notifyListeners();
   }
 
@@ -555,10 +1137,11 @@ class DreamAppController extends ChangeNotifier {
   }
 
   void setTab(int index) {
+    final safeIndex = index.clamp(0, 3);
     final prevIndex = currentTabIndex;
-    currentTabIndex = index;
-    if (index != prevIndex) {
-      if (prevIndex == 1 || index == 1) {
+    currentTabIndex = safeIndex;
+    if (safeIndex != prevIndex) {
+      if (prevIndex == 1 || safeIndex == 1) {
         searchQuery = '';
         searchTracks = const [];
         globalSearchTracks = const [];
@@ -800,6 +1383,15 @@ class DreamAppController extends ChangeNotifier {
   Future<void> reportTrack(String trackId, String reason) async {
     if (!isConnected) return;
     await api.reportTrack(trackId, reason);
+  }
+
+  Future<DreamListeningInsights?> fetchListeningInsights({int days = 30}) async {
+    if (!isConnected) return null;
+    try {
+      return await api.getUserInsights(days: days);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> toggleShuffle() async {
@@ -1136,6 +1728,9 @@ class DreamAppController extends ChangeNotifier {
     searchQuery = query;
     if (query.trim().isEmpty) {
       searchTracks = const [];
+      chartSearchTracks = const [];
+      audiusSearchTracks = const [];
+      spotifySearchTracks = const [];
       globalSearchTracks = const [];
       searchPlaylists = const [];
       notifyListeners();
@@ -1145,16 +1740,69 @@ class DreamAppController extends ChangeNotifier {
     if (!isConnected) return;
     try {
       final res = await api.search(query);
+      if (searchQuery != query) return;
       searchTracks = res.tracks;
       searchPlaylists = res.playlists;
-      if (isJamendoConfigured) {
+      chartSearchTracks = res.chartTracks;
+      audiusSearchTracks = res.audiusTracks;
+      spotifySearchTracks = res.spotifyTracks;
+      globalSearchTracks = res.globalTracks;
+      if (spotifySearchTracks.isNotEmpty) {
+        isSpotifyConfigured = true;
+      }
+      if (globalSearchTracks.isEmpty && isJamendoConfigured) {
         try {
           final globalRes = await api.getGlobalCatalog(query: query);
-          globalSearchTracks = globalRes.items;
+          if (searchQuery == query) {
+            globalSearchTracks = globalRes.items;
+          }
         } catch (_) {}
       }
       notifyListeners();
     } catch (_) {}
+  }
+
+  Future<void> loadChartsCatalog({String? genre}) async {
+    if (genre != null) selectedChartGenre = genre;
+    isChartsLoading = true;
+    notifyListeners();
+    try {
+      chartTracks = await api.getChartsCatalog(genre: selectedChartGenre);
+    } catch (_) {
+    } finally {
+      isChartsLoading = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> loadAudiusCatalog({String? genre}) async {
+    if (genre != null) selectedAudiusGenre = genre;
+    isAudiusLoading = true;
+    notifyListeners();
+    try {
+      audiusTracks = await api.getAudiusCatalog(genre: selectedAudiusGenre);
+    } catch (_) {
+    } finally {
+      isAudiusLoading = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> loadSpotifyCatalog({String? genre}) async {
+    if (genre != null) selectedSpotifyGenre = genre;
+    isSpotifyLoading = true;
+    notifyListeners();
+    try {
+      final res = await api.getSpotifyCatalog(genre: selectedSpotifyGenre);
+      isSpotifyConfigured = res.configured;
+      spotifyMarket = res.market;
+      spotifyTracks = res.items;
+    } catch (_) {
+      // Keep previous tracks smoothly on transient network errors
+    } finally {
+      isSpotifyLoading = false;
+      if (!_isDisposed) notifyListeners();
+    }
   }
 
   Future<void> loadGlobalCatalog({String? tag}) async {
@@ -1611,6 +2259,7 @@ class DreamAppController extends ChangeNotifier {
     _isDisposed = true;
     _stopRoomPolling();
     _cancelSleepTimerCountdown();
+    _wallpaperSettingsSyncTimer?.cancel();
     _posSub?.cancel();
     _durSub?.cancel();
     _playingSub?.cancel();

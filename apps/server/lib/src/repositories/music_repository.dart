@@ -284,4 +284,57 @@ abstract class MusicRepository {
     required String roomId,
     required String message,
   });
+
+  // --- Dream Wrapped / User Listening Insights ---
+  Future<UserListeningInsights> getUserListeningInsights(
+    String userId, {
+    int days = 30,
+  });
+
+  // --- User Wallpapers & Personalization Sync (Full CRUD) ---
+  Future<UserWallpapersPayload> getUserWallpapers(String userId);
+  Future<UserWallpaperItem?> getWallpaperById(String wallpaperId);
+  Future<UserWallpaperItem> createUserWallpaper({
+    required String wallpaperId,
+    required String userId,
+    required String name,
+    required String mediaType,
+    required String mimeType,
+    required String filePath,
+    required int fileSizeBytes,
+  });
+  Future<UserWallpaperItem?> renameUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+    required String name,
+  });
+  Future<UserWallpaperItem?> deleteUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+  });
+  Future<List<UserWallpaperItem>> clearUserWallpapers(String userId);
+  Future<UserWallpaperSettings> updateUserWallpaperSettings({
+    required String userId,
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  });
+
+  // External catalog database sync (Spotify / Jamendo)
+  Future<void> upsertExternalTracks(List<TrackItem> tracks);
+  Future<List<TrackItem>> searchExternalTracks({
+    required String query,
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  });
+  Future<List<TrackItem>> getExternalTracks({
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  });
 }

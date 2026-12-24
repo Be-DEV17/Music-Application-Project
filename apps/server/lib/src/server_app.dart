@@ -5,7 +5,10 @@ import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 import 'auth/jwt_service.dart';
 import 'repositories/music_repository.dart';
 import 'routes/api_router.dart';
+import 'services/audius_catalog_service.dart';
+import 'services/deezer_itunes_catalog_service.dart';
 import 'services/jamendo_catalog_service.dart';
+import 'services/spotify_catalog_service.dart';
 import 'storage/audio_file_storage.dart';
 
 /// Creates the Shelf HTTP pipeline with CORS, security headers, JSON error recovery, and API routes.
@@ -14,20 +17,31 @@ Handler createDreamServerHandler({
   required JwtService jwtService,
   AudioFileStorage? audioStorage,
   JamendoCatalogService? jamendoService,
+  SpotifyCatalogService? spotifyService,
+  AudiusCatalogService? audiusService,
+  DeezerItunesCatalogService? chartService,
   String? publicBaseUrl,
   String corsAllowedOrigins = '*',
+  String? releasesDir,
 }) {
   final storage = audioStorage ??
       LocalAudioFileStorage(
         baseDir: '${Directory.systemTemp.path}${Platform.pathSeparator}dream_audio_default',
       );
   final jamendo = jamendoService ?? JamendoCatalogService();
+  final spotify = spotifyService ?? SpotifyCatalogService();
+  final audius = audiusService ?? AudiusCatalogService();
+  final charts = chartService ?? DeezerItunesCatalogService();
   final apiRouter = ApiRouter(
     repository: repository,
     jwtService: jwtService,
     audioStorage: storage,
     jamendoService: jamendo,
+    spotifyService: spotify,
+    audiusService: audius,
+    chartService: charts,
     publicBaseUrl: publicBaseUrl,
+    releasesDir: releasesDir,
   );
 
   final allowedSet = corsAllowedOrigins

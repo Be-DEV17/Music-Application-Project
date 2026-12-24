@@ -21,13 +21,26 @@ class DreamArtwork extends StatelessWidget {
   final double? height;
   final IconData icon;
 
+  /// Returns rich adaptive ambient gradient stops for FullPlayerSheet / MiniPlayerBar.
+  static List<Color> ambientColorsForSeed(String key) {
+    final hash = key.codeUnits.fold<int>(0, (acc, c) => acc * 31 + c).abs() % 6;
+    return switch (hash) {
+      0 => const [Color(0xFF3B1A7A), Color(0xFF150C2B)],
+      1 => const [Color(0xFF4C1D95), Color(0xFF180E33)],
+      2 => const [Color(0xFF581C87), Color(0xFF1B0E30)],
+      3 => const [Color(0xFF312E81), Color(0xFF130F29)],
+      4 => const [Color(0xFF6B21A8), Color(0xFF1C0F36)],
+      _ => const [Color(0xFF4338CA), Color(0xFF15102E)],
+    };
+  }
+
   List<Color> _paletteForSeed(String key) {
     final hash = key.codeUnits.fold<int>(0, (acc, c) => acc + c) % 4;
     return switch (hash) {
-      0 => const [Color(0xFF1E2B22), Color(0xFF47624F)],
-      1 => const [Color(0xFF2B1C3D), Color(0xFF6B3E8C)],
-      2 => const [Color(0xFF3A231E), Color(0xFF8C5343)],
-      _ => const [Color(0xFF1A2639), Color(0xFF3E5C76)],
+      0 => const [Color(0xFF5B21B6), Color(0xFFA855F7)],
+      1 => const [Color(0xFF4338CA), Color(0xFF818CF8)],
+      2 => const [Color(0xFF701A75), Color(0xFFD946EF)],
+      _ => const [Color(0xFF6D28D9), Color(0xFFC084FC)],
     };
   }
 

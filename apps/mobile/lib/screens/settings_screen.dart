@@ -14,10 +14,10 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final _clientIdCtrl = TextEditingController();
   final _serverUrlCtrl = TextEditingController();
-  String? _jamendoFeedback;
-  bool _jamendoIsError = false;
+  bool _testingServer = false;
+  bool? _serverCheckOk;
+  String? _serverCheckMsg;
 
   DreamAppController get controller => widget.controller;
 
@@ -29,45 +29,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
-    _clientIdCtrl.dispose();
     _serverUrlCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _connectJamendo() async {
-    final clean = _clientIdCtrl.text.trim();
-    if (clean.isEmpty) {
-      setState(() {
-        _jamendoIsError = true;
-        _jamendoFeedback = 'Vui lòng nhập Client ID từ developer.jamendo.com';
-      });
-      return;
-    }
-    setState(() {
-      _jamendoFeedback = null;
-      _jamendoIsError = false;
-    });
-    try {
-      await controller.configureJamendoClientId(clean);
-      if (!mounted) return;
-      _clientIdCtrl.clear();
-      setState(() {
-        _jamendoIsError = false;
-        _jamendoFeedback =
-            'Đã kết nối thành công (${controller.globalTracks.length} bài hát sẵn sàng).';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _jamendoIsError = true;
-        _jamendoFeedback = e.toString().replaceFirst('DreamApiException', '').trim();
-      });
-    }
-  }
-
   Future<void> _saveServerUrl() async {
-    final next = _serverUrlCtrl.text.trim();
+    final next = DreamApiClient.normalizeServerUrl(_serverUrlCtrl.text);
     if (next.isEmpty) return;
+    _serverUrlCtrl.text = next;
     final insecurePublic = DreamApiClient.isInsecurePublicHttp(next);
     await controller.setServerBaseUrl(next);
     if (!mounted) return;
@@ -80,6 +49,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _testServerUrl() async {
+    setState(() {
+      _testingServer = true;
+      _serverCheckOk = null;
+      _serverCheckMsg = null;
+    });
+    final res = await controller.api.checkServerHealth(_serverUrlCtrl.text);
+    if (!mounted) return;
+    if (res.normalizedUrl.isNotEmpty) {
+      _serverUrlCtrl.text = res.normalizedUrl;
+    }
+    setState(() {
+      _testingServer = false;
+      _serverCheckOk = res.ok;
+      _serverCheckMsg = res.message;
+    });
   }
 
   Future<void> _showQualityPicker() async {
@@ -195,20 +182,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   key: const Key('settings_dark_mode_switch'),
                   contentPadding: EdgeInsets.zero,
                   value: isDark,
-                  activeThumbColor: DreamColors.ink,
-                  activeTrackColor: DreamColors.lime,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: p.accent,
                   secondary: Container(
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? DreamColors.lime.withValues(alpha: 0.16)
-                          : p.surfaceSoft,
+                      color: p.accentSoft,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Icon(
                       isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                      color: isDark ? DreamColors.lime : p.ink,
+                      color: p.accent,
                     ),
                   ),
                   title: Text(
@@ -216,123 +201,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
                   ),
                   subtitle: Text(
-                    isDark ? 'Đang bật nền tối Midnight Lime' : 'Đang bật nền sáng Neo Cream',
+                    isDark
+                        ? 'Đang bật nền tối Midnight Amethyst'
+                        : 'Đang bật nền sáng Violet Silk',
                     style: TextStyle(fontSize: 12.5, color: p.muted),
                   ),
                   onChanged: controller.setDarkMode,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _SettingsSectionCard(
-                title: 'Kho nhạc Toàn cầu (Jamendo CC)',
-                subtitle:
-                    'Cấu hình Jamendo Client ID để mở rộng kho 500.000+ bài hát Creative Commons trên màn hình Khám phá.',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: controller.isJamendoConfigured
-                                ? DreamColors.lime.withValues(alpha: isDark ? 0.18 : 0.45)
-                                : p.surfaceSoft,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                controller.isJamendoConfigured
-                                    ? Icons.check_circle_rounded
-                                    : Icons.key_off_rounded,
-                                size: 15,
-                                color: controller.isJamendoConfigured
-                                    ? (isDark ? DreamColors.lime : DreamColors.ink)
-                                    : p.muted,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                controller.isJamendoConfigured
-                                    ? 'Đã kết nối (${controller.globalTracks.length} bài)'
-                                    : 'Chưa kết nối API Key',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.ink,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      key: const Key('jamendo_client_id_input'),
-                      controller: _clientIdCtrl,
-                      style: TextStyle(color: p.ink),
-                      decoration: InputDecoration(
-                        hintText: controller.isJamendoConfigured
-                            ? 'Nhập Client ID mới để thay thế...'
-                            : 'Dán Jamendo Client ID (developer.jamendo.com)...',
-                        hintStyle: TextStyle(color: p.muted, fontSize: 13),
-                        filled: true,
-                        fillColor: p.surfaceSoft,
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: p.border),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: p.border),
-                        ),
-                      ),
-                    ),
-                    if (_jamendoFeedback != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        _jamendoFeedback!,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: _jamendoIsError
-                              ? Colors.redAccent
-                              : (isDark ? DreamColors.lime : Colors.green.shade700),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 44,
-                      child: FilledButton.icon(
-                        key: const Key('jamendo_connect_btn'),
-                        onPressed: controller.isGlobalLoading ? null : _connectJamendo,
-                        icon: controller.isGlobalLoading
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.public_rounded, size: 18),
-                        label: Text(
-                          controller.isJamendoConfigured
-                              ? 'Cập nhật Jamendo API Key'
-                              : 'Kết nối Jamendo ngay',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: p.chipSelectedBg,
-                          foregroundColor: p.chipSelectedFg,
-                          shape: const StadiumBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
               const SizedBox(height: 16),
@@ -415,6 +289,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('settings_test_server_btn'),
+                          onPressed: _testingServer ? null : _testServerUrl,
+                          icon: _testingServer
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.wifi_tethering_rounded, size: 16),
+                          label: const Text(
+                            'Kiểm tra kết nối',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (_serverCheckMsg != null) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _serverCheckMsg!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _serverCheckOk == true
+                                    ? (isDark ? DreamColors.lime : Colors.green.shade700)
+                                    : Colors.redAccent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                     if (user != null) ...[
                       const SizedBox(height: 10),
                       Divider(height: 1, color: p.border),
@@ -447,12 +358,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 class _SettingsSectionCard extends StatelessWidget {
   const _SettingsSectionCard({
     required this.title,
-    this.subtitle,
     required this.child,
   });
 
   final String title;
-  final String? subtitle;
   final Widget child;
 
   @override
@@ -478,13 +387,6 @@ class _SettingsSectionCard extends StatelessWidget {
                 color: p.ink,
               ),
             ),
-            if (subtitle != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                subtitle!,
-                style: TextStyle(fontSize: 12.5, color: p.muted),
-              ),
-            ],
             const SizedBox(height: 10),
             child,
           ],

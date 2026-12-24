@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:dream_music/main.dart';
 import 'package:dream_music/models/dream_models.dart';
+import 'package:dream_music/screens/search_screen.dart';
 import 'package:dream_music/services/dream_api_client.dart';
 import 'package:dream_music/services/dream_audio_player.dart';
 import 'package:dream_music/services/dream_session_storage.dart';
 import 'package:dream_music/state/dream_app_controller.dart';
+import 'package:dream_music/theme/dream_theme.dart';
+import 'package:dream_music/widgets/profile_wallpaper_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -99,6 +104,37 @@ http.Client _buildMockHttpClient({bool failExpiredJwt = false}) {
     if (path == '/api/v1/auth/sessions' && request.method == 'DELETE') {
       return ok({'revokedAll': true});
     }
+    if (path == '/api/v1/users/me/wallpapers' && request.method == 'GET') {
+      return ok({
+        'settings': {
+          'activeWallpaperId': 'none',
+          'tone': 'obsidian',
+          'fitMode': 'cover',
+          'motionEnabled': true,
+          'dimOpacity': 0.14,
+          'blurSigma': 0.0,
+          'glassOpacity': 0.42,
+        },
+        'items': const [],
+      });
+    }
+    if (path == '/api/v1/users/me/insights') {
+      return ok({
+        'periodDays': 30,
+        'totalPlays': 5,
+        'totalMinutes': 18,
+        'uniqueTracksCount': tracks.length,
+        'topGenre': 'indie-viet',
+        'peakHour': 21,
+        'peakHourLabel': 'Buổi tối (21h)',
+        'likedCount': likedIds.length,
+        'downloadedCount': downloadedIds.length,
+        'topArtists': [
+          {'artistName': 'Minh Anh', 'playCount': 5},
+        ],
+        'topTracks': tracks,
+      });
+    }
     if (path == '/api/v1/users/me/password' && request.method == 'PATCH') {
       return ok({'passwordUpdated': true});
     }
@@ -183,7 +219,164 @@ http.Client _buildMockHttpClient({bool failExpiredJwt = false}) {
       return ok({'items': const []});
     }
     if (path == '/api/v1/search') {
-      return ok({'tracks': hydratedTracks(), 'playlists': playlists});
+      return ok({
+        'tracks': hydratedTracks(),
+        'playlists': playlists,
+        'chartTracks': [
+          {
+            'id': 'dz_2830386932',
+            'ownerUserId': 'deezer_chart',
+            'isOwner': false,
+            'title': 'Đừng Làm Trái Tim Anh Đau',
+            'artistName': 'Sơn Tùng M-TP',
+            'albumTitle': 'Single',
+            'durationMs': 279000,
+            'coverUrl': '',
+            'genreSlug': 'v-pop',
+            'originalFilename': 'deezer_2830386932.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'deezer',
+            'externalStreamUrl': 'https://cdnt-preview.dzcdn.net/demo.mp3',
+            'externalUrl': 'https://www.deezer.com/track/2830386932',
+          },
+        ],
+        'audiusTracks': [
+          {
+            'id': 'aud_ZOWv4G4',
+            'ownerUserId': 'audius_open',
+            'isOwner': false,
+            'title': 'Trap Jumpin',
+            'artistName': 'RXPHY',
+            'albumTitle': 'Audius Full',
+            'durationMs': 164000,
+            'coverUrl': '',
+            'genreSlug': 'electronic',
+            'originalFilename': 'audius_ZOWv4G4.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'audius',
+            'externalStreamUrl':
+                'https://api.audius.co/v1/tracks/ZOWv4G4/stream?app_name=DreamMusic',
+            'externalUrl': 'https://audius.co/rxphy/trap-jumpin',
+          },
+        ],
+        'spotifyTracks': [
+          {
+            'id': 'sp_6rqhFgbbKwnb9MLmUQDhG6',
+            'ownerUserId': 'spotify_catalog',
+            'isOwner': false,
+            'title': 'Nơi Này Có Anh',
+            'artistName': 'Sơn Tùng M-TP',
+            'albumTitle': 'm-tp M-TP',
+            'durationMs': 260000,
+            'coverUrl': '',
+            'genreSlug': 'v-pop',
+            'originalFilename': 'spotify_6rqhFgbbKwnb9MLmUQDhG6.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'spotify',
+            'externalStreamUrl': '',
+            'externalUrl': 'https://open.spotify.com/track/6rqhFgbbKwnb9MLmUQDhG6',
+          },
+        ],
+        'globalTracks': const <Map<String, dynamic>>[],
+      });
+    }
+    if (path == '/api/v1/catalog/charts' && request.method == 'GET') {
+      return ok({
+        'configured': true,
+        'provider': 'deezer_itunes',
+        'items': [
+          {
+            'id': 'dz_2830386932',
+            'ownerUserId': 'deezer_chart',
+            'isOwner': false,
+            'title': 'Đừng Làm Trái Tim Anh Đau',
+            'artistName': 'Sơn Tùng M-TP',
+            'albumTitle': 'Single',
+            'durationMs': 279000,
+            'coverUrl': '',
+            'genreSlug': 'v-pop',
+            'originalFilename': 'deezer_2830386932.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'deezer',
+            'externalStreamUrl': 'https://cdnt-preview.dzcdn.net/demo.mp3',
+            'externalUrl': 'https://www.deezer.com/track/2830386932',
+          },
+        ],
+      });
+    }
+    if (path == '/api/v1/catalog/audius' && request.method == 'GET') {
+      return ok({
+        'configured': true,
+        'provider': 'audius',
+        'items': [
+          {
+            'id': 'aud_ZOWv4G4',
+            'ownerUserId': 'audius_open',
+            'isOwner': false,
+            'title': 'Trap Jumpin',
+            'artistName': 'RXPHY',
+            'albumTitle': 'Audius Full',
+            'durationMs': 164000,
+            'coverUrl': '',
+            'genreSlug': 'electronic',
+            'originalFilename': 'audius_ZOWv4G4.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'audius',
+            'externalStreamUrl':
+                'https://api.audius.co/v1/tracks/ZOWv4G4/stream?app_name=DreamMusic',
+            'externalUrl': 'https://audius.co/rxphy/trap-jumpin',
+          },
+        ],
+      });
+    }
+    if (path == '/api/v1/catalog/spotify' && request.method == 'GET') {
+      return ok({
+        'configured': true,
+        'provider': 'spotify',
+        'market': 'VN',
+        'items': [
+          {
+            'id': 'sp_6rqhFgbbKwnb9MLmUQDhG6',
+            'ownerUserId': 'spotify_catalog',
+            'isOwner': false,
+            'title': 'Nơi Này Có Anh',
+            'artistName': 'Sơn Tùng M-TP',
+            'albumTitle': 'm-tp M-TP',
+            'durationMs': 260000,
+            'coverUrl': '',
+            'genreSlug': 'v-pop',
+            'originalFilename': 'spotify_6rqhFgbbKwnb9MLmUQDhG6.mp3',
+            'mimeType': 'audio/mpeg',
+            'fileSizeBytes': 0,
+            'visibility': 'public',
+            'isLiked': false,
+            'isDownloaded': false,
+            'sourceType': 'spotify',
+            'externalStreamUrl': '',
+            'externalUrl': 'https://open.spotify.com/track/6rqhFgbbKwnb9MLmUQDhG6',
+          },
+        ],
+      });
     }
     if (path == '/api/v1/catalog/global' && request.method == 'GET') {
       final jamTracks = jamendoConfigured
@@ -587,6 +780,14 @@ void main() {
 
     // 3. Verify rounded pill nav bar & upload track -> appears + plays
     expect(find.byKey(const Key('rounded_bottom_nav_bar')), findsOneWidget);
+    // Navigation bar contains strictly 4 tabs: Khám phá, Tìm kiếm, Thư viện, Cá nhân (no Nghe chung)
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('rounded_bottom_nav_bar')),
+        matching: find.text('Nghe chung'),
+      ),
+      findsNothing,
+    );
     final uploaded = await controller.uploadTrackFile(
       bytes: [0x49, 0x44, 0x33, 0x03],
       filename: 'my_song.mp3',
@@ -603,6 +804,8 @@ void main() {
     await tester.tap(find.byKey(Key('discover_track_${uploaded.id}')));
     await tester.pumpAndSettle();
     expect(controller.isPlaying, isTrue);
+    // Selecting a song plays cleanly WITHOUT auto-popping FullPlayerSheet
+    expect(find.byKey(const Key('full_player_drag_surface')), findsNothing);
     await scrollDiscoverTo(find.byKey(const Key('discover_recent_carousel')), delta: -260);
     expect(find.byKey(const Key('discover_recent_carousel')), findsOneWidget);
     expect(find.byKey(Key('recent_track_${uploaded.id}')), findsOneWidget);
@@ -678,33 +881,32 @@ void main() {
     await tester.tapAt(const Offset(20, 40));
     await tester.pumpAndSettle();
 
-    // 3b. Jamendo key input is hidden from Discover -> open Settings, toggle Dark Mode & connect Jamendo
+    // 3b. All API key inputs are hidden from BOTH Discover & Settings -> open Settings & toggle Dark Mode
     expect(find.byKey(const Key('jamendo_client_id_input')), findsNothing);
     await scrollDiscoverTo(find.byKey(const Key('discover_settings_btn')), delta: -260);
     await tester.tap(find.byKey(const Key('discover_settings_btn')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('settings_dark_mode_switch')), findsOneWidget);
+    expect(find.byKey(const Key('jamendo_client_id_input')), findsNothing);
     await tester.tap(find.byKey(const Key('settings_dark_mode_switch')));
     await tester.pumpAndSettle();
     expect(controller.isDarkMode, isTrue);
 
-    await tester.ensureVisible(find.byKey(const Key('jamendo_client_id_input')));
-    await tester.enterText(find.byKey(const Key('jamendo_client_id_input')), 'demo_id');
-    await tester.ensureVisible(find.byKey(const Key('jamendo_connect_btn')));
-    await tester.tap(find.byKey(const Key('jamendo_connect_btn')));
-    await tester.pumpAndSettle();
-
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await scrollDiscoverTo(find.byKey(const Key('global_track_jam_1848357')));
-    expect(find.byKey(const Key('global_track_jam_1848357')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('global_track_jam_1848357')));
+    // Deezer/iTunes charts + Audius Full tracks appear automatically in Discover
+    await scrollDiscoverTo(find.byKey(const Key('chart_track_dz_2830386932')));
+    expect(find.byKey(const Key('chart_track_dz_2830386932')), findsOneWidget);
+    await scrollDiscoverTo(find.byKey(const Key('audius_track_aud_ZOWv4G4')));
+    expect(find.byKey(const Key('audius_track_aud_ZOWv4G4')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('audius_track_aud_ZOWv4G4')));
     await tester.pumpAndSettle();
     expect(
       controller.currentStreamUrl,
-      'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
+      'https://api.audius.co/v1/tracks/ZOWv4G4/stream?app_name=DreamMusic',
     );
+    expect(find.byKey(const Key('full_player_drag_surface')), findsNothing);
 
     // 4. Library tab -> switching tabs keeps tab widgets alive without destroying scroll state
     final epochsBeforeTabSwitch = List<int>.from(controller.tabRefreshEpochs);
@@ -719,6 +921,9 @@ void main() {
     await tester.enterText(find.byKey(const Key('search_input_field')), 'bài hát');
     await tester.pumpAndSettle();
     expect(find.text('Kết quả tìm kiếm'), findsOneWidget);
+    expect(find.byKey(const Key('chart_search_dz_2830386932')), findsOneWidget);
+    expect(find.byKey(const Key('audius_search_aud_ZOWv4G4')), findsOneWidget);
+    expect(find.byKey(const Key('spotify_search_sp_6rqhFgbbKwnb9MLmUQDhG6')), findsOneWidget);
     await tester.tap(find.text('Thư viện').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tìm kiếm').last);
@@ -753,13 +958,24 @@ void main() {
     expect(find.byKey(const Key('logout_btn')), findsOneWidget);
     expect(find.byKey(const Key('profile_profile_tracks_card')), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const Key('open_wrapped_btn')));
+    await tester.tap(find.byKey(const Key('open_wrapped_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wrapped_total_minutes')), findsOneWidget);
+    expect(find.text('18 phút'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
     await tester.ensureVisible(find.byKey(Key('profile_visibility_toggle_${uploaded.id}')));
     await tester.tap(find.byKey(Key('profile_visibility_toggle_${uploaded.id}')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Công khai: 1'), findsOneWidget);
 
-    // 5b. Nghe cùng nhau (Nhóm) tab -> Create room, share Public profile track, chat, leave room
-    await tester.tap(find.text('Nghe chung').last);
+    // 5b. Open Nghe cùng nhau (Nhóm) from inside Cá nhân (Profile)
+    await tester.ensureVisible(find.byKey(const Key('profile_wallpaper_row')));
+    expect(find.byKey(const Key('profile_wallpaper_row')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('profile_listen_together_row')));
+    await tester.tap(find.byKey(const Key('profile_listen_together_row')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('create_room_btn')));
     await tester.tap(find.byKey(const Key('create_room_btn')));
@@ -804,6 +1020,8 @@ void main() {
       genreSlug: 'indie-viet',
       visibility: 'private',
     );
+    await tester.tap(find.byKey(const Key('listen_together_back_btn')));
+    await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
         of: find.byKey(const Key('rounded_bottom_nav_bar')),
@@ -814,18 +1032,27 @@ void main() {
     await scrollDiscoverTo(find.byKey(Key('discover_track_${secondTrack.id}')), delta: -260);
     await tester.tap(find.byKey(Key('discover_track_${secondTrack.id}')));
     await tester.pumpAndSettle();
+    if (find.byKey(const Key('full_player_minimize_btn')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('full_player_minimize_btn')));
+      await tester.pumpAndSettle();
+    }
     await controller.syncActiveRoom();
     await tester.pumpAndSettle();
     expect(controller.currentTrack?.id, secondTrack.id);
     expect(controller.isSyncingWithRoom, isFalse);
 
-    // Return to Nghe chung -> explicit sync resumes room track, then leave room
+    // Return to Nghe chung via Cá nhân -> explicit sync resumes room track, then leave room
     await tester.tap(
       find.descendant(
         of: find.byKey(const Key('rounded_bottom_nav_bar')),
-        matching: find.byIcon(Icons.groups_outlined),
+        matching: find.byIcon(Icons.person_outline_rounded),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('profile_wallpaper_row')));
+    expect(find.byKey(const Key('profile_wallpaper_row')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('profile_listen_together_row')));
+    await tester.tap(find.byKey(const Key('profile_listen_together_row')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('sync_room_btn')));
     await tester.tap(find.byKey(const Key('sync_room_btn')));
@@ -855,13 +1082,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('create_room_btn')), findsOneWidget);
 
-    // Return to Cá nhân tab for Dream.plus QR & Account & Security & Logout
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const Key('rounded_bottom_nav_bar')),
-        matching: find.byIcon(Icons.person_outline_rounded),
-      ),
-    );
+    // Return to Cá nhân for Dream.plus QR & Account & Security & Logout
+    await tester.tap(find.byKey(const Key('listen_together_back_btn')));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.byKey(const Key('upgrade_plus_btn')));
@@ -1071,9 +1293,32 @@ void main() {
     expect(controller.currentTrack?.id, 'trk_1');
   });
 
-  test('DreamApiClient resolves relative URLs, upgrades same-host HTTP to HTTPS, and detects insecure public HTTP', () {
-    final httpsClient = DreamApiClient(baseUrl: 'https://music.dream.vn/');
+  test('DreamApiClient resolves relative URLs, upgrades same-host HTTP to HTTPS, and detects insecure public HTTP', () async {
+    final httpsClient = DreamApiClient(
+      baseUrl: 'https://music.dream.vn/',
+      httpClient: MockClient((req) async {
+        if (req.url.path == '/health') {
+          return http.Response(
+            jsonEncode({'success': true, 'data': {'status': 'ok'}}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
     expect(httpsClient.baseUrl, 'https://music.dream.vn');
+    expect(
+      DreamApiClient.normalizeServerUrl('demo.trycloudflare.com/'),
+      'https://demo.trycloudflare.com',
+    );
+    expect(
+      DreamApiClient.normalizeServerUrl('localhost:8080/'),
+      'http://localhost:8080',
+    );
+    final health = await httpsClient.checkServerHealth('demo.trycloudflare.com/');
+    expect(health.ok, isTrue);
+    expect(health.normalizedUrl, 'https://demo.trycloudflare.com');
     expect(
       httpsClient.resolveMediaUrl('/api/v1/tracks/trk_1/cover'),
       'https://music.dream.vn/api/v1/tracks/trk_1/cover',
@@ -1086,6 +1331,387 @@ void main() {
     expect(DreamApiClient.isInsecurePublicHttp('https://music.dream.vn'), isFalse);
     expect(DreamApiClient.isInsecurePublicHttp('http://localhost:8080'), isFalse);
     expect(DreamApiClient.isInsecurePublicHttp('http://192.168.1.10:8080'), isFalse);
+  });
+
+  test('DreamAppController persists custom uploaded wallpapers and ATK glass tuning', () async {
+    final storage = MemoryDreamSessionStorage();
+    final api = DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: _buildMockHttpClient());
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: storage,
+    );
+
+    expect(controller.isWallpaperActive, isFalse);
+
+    final err = await controller.addCustomWallpaper(
+      name: 'sunset_field.jpg',
+      bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]),
+    );
+    expect(err, isNull);
+    expect(controller.isWallpaperActive, isTrue);
+    expect(controller.customWallpapers.length, 1);
+    final firstId = controller.activeCustomWallpaper!.id;
+    expect(controller.activeCustomWallpaper?.name, 'sunset_field');
+
+    // Update: Rename custom wallpaper + tune ATK glass settings
+    await controller.renameCustomWallpaper(firstId, 'Hoàng hôn cánh đồng');
+    expect(controller.activeCustomWallpaper?.name, 'Hoàng hôn cánh đồng');
+
+    await controller.setWallpaperTone('warm');
+    await controller.setWallpaperDim(0.22);
+    await controller.setWallpaperBlur(4.0);
+    await controller.setWallpaperGlass(0.38);
+
+    // Add a second custom wallpaper
+    await controller.addCustomWallpaper(
+      name: 'atk_silver.jpg',
+      bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x11]),
+    );
+    expect(controller.customWallpapers.length, 2);
+    final secondId = controller.activeCustomWallpaper!.id;
+
+    // Reload from storage into a brand new controller instance (Read persisted CRUD state)
+    final restored = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: storage,
+    );
+    await restored.initialize();
+    expect(restored.isWallpaperActive, isTrue);
+    expect(restored.customWallpapers.length, 2);
+    expect(
+      restored.customWallpapers.any((w) => w.name == 'Hoàng hôn cánh đồng'),
+      isTrue,
+    );
+    expect(restored.wallpaperTone, 'warm');
+    expect(restored.wallpaperDim, closeTo(0.22, 0.001));
+    expect(restored.wallpaperBlur, closeTo(4.0, 0.01));
+    expect(restored.wallpaperGlass, closeTo(0.38, 0.001));
+
+    // Delete single active wallpaper -> falls back cleanly to remaining wallpaper
+    await restored.removeCustomWallpaper(secondId);
+    expect(restored.customWallpapers.length, 1);
+    expect(restored.wallpaperId, firstId);
+
+    // Clear all uploaded wallpapers -> resets back to default ('none')
+    await restored.clearAllCustomWallpapers();
+    expect(restored.customWallpapers, isEmpty);
+    expect(restored.isWallpaperActive, isFalse);
+    expect(restored.wallpaperId, 'none');
+
+    // Video background preset (Tipsy Goddess 1080p): Static/Live toggle + Fill/Fit + persistence
+    await restored.selectWallpaper(DreamAppController.presetTipsyGoddessId);
+    expect(restored.isWallpaperActive, isTrue);
+    expect(restored.isVideoPresetActive, isTrue);
+    expect(restored.isCurrentWallpaperVideo, isTrue);
+    expect(restored.wallpaperMotionEnabled, isTrue);
+    expect(restored.wallpaperFit, 'cover');
+
+    await restored.setWallpaperMotionEnabled(false); // Switch to Static mode
+    await restored.setWallpaperFit('fill'); // Fill stretch mode
+    expect(restored.wallpaperMotionEnabled, isFalse);
+    expect(restored.wallpaperFit, 'fill');
+
+    final restoredVideo = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: storage,
+    );
+    await restoredVideo.initialize();
+    expect(restoredVideo.isVideoPresetActive, isTrue);
+    expect(restoredVideo.wallpaperMotionEnabled, isFalse);
+    expect(restoredVideo.wallpaperFit, 'fill');
+
+    // Custom uploaded video CRUD (Create -> Rename -> Delete)
+    final vidErr = await restoredVideo.addCustomVideoWallpaper(
+      name: 'my_loop.mp4',
+      bytes: Uint8List.fromList([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]),
+    );
+    expect(vidErr, isNull);
+    expect(restoredVideo.isCurrentWallpaperVideo, isTrue);
+    expect(restoredVideo.wallpaperMotionEnabled, isTrue);
+    final customVidId = restoredVideo.activeCustomWallpaper!.id;
+    await restoredVideo.renameCustomWallpaper(customVidId, 'Nền Anime Động');
+    expect(restoredVideo.activeCustomWallpaper?.name, 'Nền Anime Động');
+    await restoredVideo.removeCustomWallpaper(customVidId);
+    expect(restoredVideo.customWallpapers, isEmpty);
+
+    controller.dispose();
+    restored.dispose();
+    restoredVideo.dispose();
+  });
+
+  test('Per-account wallpaper isolation keeps AuthScreen clean and prevents cross-user overlap', () async {
+    final storage = MemoryDreamSessionStorage();
+    final apiA = DreamApiClient(
+      baseUrl: 'http://localhost:8080',
+      httpClient: MockClient((req) async => http.Response('Not found', 404)),
+    );
+    final controller = DreamAppController(
+      api: apiA,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: storage,
+    );
+
+    DreamUser makeUser(String id, String name) => DreamUser(
+          id: id,
+          email: '$id@dreammusic.app',
+          handle: id,
+          displayName: name,
+          avatarUrl: '',
+          playlistCount: 0,
+          likedTrackCount: 0,
+          followingCount: 0,
+          planTier: 'free',
+          audioQuality: 'auto',
+          sleepTimerMinutes: 0,
+        );
+
+    // 1. User A logs in and sets a personal wallpaper + tone
+    controller.user = makeUser('usr_alice', 'Alice');
+    await controller.addCustomWallpaper(
+      name: 'alice_bg.jpg',
+      bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x01]),
+    );
+    await controller.setWallpaperTone('warm');
+    final aliceWpId = controller.wallpaperId;
+    expect(controller.isWallpaperActive, isTrue);
+    expect(controller.activeCustomWallpaper?.name, 'alice_bg');
+
+    // 2. User A logs out -> memory cleared, AuthScreen has NO background
+    await controller.logout();
+    expect(controller.isAuthenticated, isFalse);
+    expect(controller.isWallpaperActive, isFalse);
+    expect(controller.wallpaperId, 'none');
+    expect(controller.customWallpapers, isEmpty);
+
+    // 3. User B logs in on the SAME device -> starts clean with zero leak from User A
+    controller.user = makeUser('usr_bob', 'Bob');
+    await controller.selectWallpaper('none');
+    // Simulate workspace restore for Bob (reads Bob's own namespace)
+    final bobCtrl = DreamAppController(
+      api: apiA,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: storage,
+    );
+    bobCtrl.user = makeUser('usr_bob', 'Bob');
+    await bobCtrl.addCustomWallpaper(
+      name: 'bob_bg.jpg',
+      bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE1, 0x02]),
+    );
+    await bobCtrl.setWallpaperTone('violet');
+    final bobWpId = bobCtrl.wallpaperId;
+    expect(bobCtrl.activeCustomWallpaper?.name, 'bob_bg');
+    expect(bobWpId, isNot(aliceWpId));
+
+    // 4. Verify Alice's stored wallpaper was NEVER overwritten by Bob
+    final aliceSavedRaw = await storage.readWallpaperConfigJson(userId: 'usr_alice');
+    final bobSavedRaw = await storage.readWallpaperConfigJson(userId: 'usr_bob');
+    expect(aliceSavedRaw, isNotNull);
+    expect(bobSavedRaw, isNotNull);
+    expect(aliceSavedRaw!, contains('alice_bg'));
+    expect(aliceSavedRaw, isNot(contains('bob_bg')));
+    expect(bobSavedRaw!, contains('bob_bg'));
+    expect(bobSavedRaw, isNot(contains('alice_bg')));
+
+    controller.dispose();
+    bobCtrl.dispose();
+  });
+
+  testWidgets('Desktop mouse drag smoothly scrolls wallpaper gallery horizontally', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = DreamAppController(
+      api: DreamApiClient(
+        baseUrl: 'http://localhost:8080',
+        httpClient: MockClient((req) async => http.Response('Not found', 404)),
+      ),
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const DreamScrollBehavior(),
+        theme: buildDreamTheme(isDark: false),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ProfileWallpaperCard(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final listFinder = find.byKey(const Key('wallpaper_gallery_list'));
+    expect(listFinder, findsOneWidget);
+    // On mobile width (420px), horizontal scrollbar & floating arrow buttons are hidden
+    expect(find.byKey(const Key('wallpaper_scroll_right_btn')), findsNothing);
+    expect(find.byType(Scrollbar), findsNothing);
+
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(of: listFinder, matching: find.byType(Scrollable)),
+    );
+    expect(scrollable.position.pixels, 0.0);
+    expect(scrollable.position.maxScrollExtent, greaterThan(0.0));
+
+    // Simulate real Desktop mouse drag horizontally from right to left
+    final center = tester.getCenter(listFinder);
+    final gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(scrollable.position.pixels, greaterThan(50.0));
+  });
+
+  testWidgets('Glass opacity supports 10% minimum and SearchScreen toggles category visibility', (tester) async {
+    final storage = MemoryDreamSessionStorage();
+    final controller = DreamAppController(
+      api: DreamApiClient(
+        baseUrl: 'http://localhost:8080',
+        httpClient: MockClient((req) async => http.Response('Not found', 404)),
+      ),
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: storage,
+    );
+    controller.genres = const [
+      DreamGenre(
+        slug: 'indie',
+        name: 'Indie Việt',
+        subtitle: 'TỰ DO & MỘNG MƠ',
+        accentColor: '#6D28D9',
+        indexLabel: '01',
+      ),
+    ];
+    addTearDown(controller.dispose);
+
+    // 1. Verify glass opacity can go down to 10% (0.10) instead of clamping at 22%
+    await controller.setWallpaperGlass(0.10);
+    expect(controller.wallpaperGlass, closeTo(0.10, 0.001));
+    await controller.setWallpaperGlass(0.02);
+    expect(controller.wallpaperGlass, closeTo(0.10, 0.001));
+
+    // 2. Verify SearchScreen category toggle hides & restores categories
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: Scaffold(body: SearchScreen(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ẩn danh mục'), findsOneWidget);
+    expect(controller.hideSearchCategories, isFalse);
+
+    await tester.tap(find.byKey(const Key('toggle_search_categories_btn')));
+    await tester.pumpAndSettle();
+
+    expect(controller.hideSearchCategories, isTrue);
+    expect(find.text('Hiện danh mục'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('toggle_search_categories_btn')));
+    await tester.pumpAndSettle();
+
+    expect(controller.hideSearchCategories, isFalse);
+    expect(find.text('Ẩn danh mục'), findsOneWidget);
+  });
+
+  testWidgets('Desktop Now Playing panel supports drag/toggle hide-show, interactive seek, and wide 2-column FullPlayer', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = DreamApiClient(
+      baseUrl: 'http://localhost:8080',
+      httpClient: _buildMockHttpClient(),
+    );
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(DreamMusicApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('auth_demo_login_btn')));
+    await tester.pumpAndSettle();
+
+    // Play a track so Desktop Now Playing panel renders with seek slider & full-bleed cover
+    await controller.playTrack(
+      const DreamTrack(
+        id: 'dz_2830386932',
+        title: 'Đừng Làm Trái Tim Anh Đau',
+        artistName: 'Sơn Tùng M-TP',
+        albumTitle: 'Single',
+        durationMs: 240000,
+        coverUrl: '',
+        genreSlug: 'v-pop',
+        isLiked: false,
+        isDownloaded: false,
+        sourceType: 'deezer',
+        externalStreamUrl: 'https://cdnt-preview.dzcdn.net/demo.mp3',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Desktop right-hand panel is visible with interactive seek slider
+    expect(find.byKey(const Key('desktop_now_playing_panel')), findsOneWidget);
+    expect(find.byKey(const Key('desktop_panel_seek_slider')), findsOneWidget);
+
+    // 2. Drag/toggle handle hides the right-hand Now Playing panel
+    await tester.tap(find.byKey(const Key('desktop_now_playing_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desktop_now_playing_panel')), findsNothing);
+
+    // 3. Drag left on the edge handle reveals it again
+    await tester.drag(
+      find.byKey(const Key('desktop_now_playing_drag_handle')),
+      const Offset(-80, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desktop_now_playing_panel')), findsOneWidget);
+
+    // 4. Expand to wide 2-column FullPlayerSheet with custom wallpaper bg, Lyrics card & seek slider
+    await controller.selectWallpaper('obsidian');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('desktop_now_playing_expand_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('full_player_drag_surface')), findsOneWidget);
+    expect(find.byKey(const Key('full_player_custom_wallpaper_bg')), findsOneWidget);
+    expect(find.byKey(const Key('desktop_synced_lyrics_card')), findsOneWidget);
+    expect(find.byKey(const Key('full_player_seek_slider')), findsOneWidget);
+
+    // Toggle Lyrics pill hides & restores right lyrics card
+    await tester.tap(find.byKey(const Key('full_player_lyrics_pill')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desktop_synced_lyrics_card')), findsNothing);
+
+    // Minimize closes FullPlayerSheet
+    await tester.tap(find.byKey(const Key('full_player_minimize_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('full_player_drag_surface')), findsNothing);
   });
 }
 

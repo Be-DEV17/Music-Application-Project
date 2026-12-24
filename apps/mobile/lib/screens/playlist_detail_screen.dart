@@ -104,8 +104,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                         }
                       },
                       style: FilledButton.styleFrom(
-                        backgroundColor: DreamColors.lime,
-                        foregroundColor: DreamColors.ink,
+                        backgroundColor: DreamColors.violet,
+                        foregroundColor: Colors.white,
                       ),
                       child: const Text('Thêm', style: TextStyle(fontWeight: FontWeight.w800)),
                     ),
@@ -272,7 +272,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                             vertical: 3,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: DreamColors.lime,
+                                            color: Colors.white,
                                             borderRadius: BorderRadius.circular(10),
                                           ),
                                           child: Text(
@@ -280,7 +280,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                             style: const TextStyle(
                                               fontSize: 9.5,
                                               fontWeight: FontWeight.w800,
-                                              color: DreamColors.ink,
+                                              color: DreamColors.violetDeep,
                                             ),
                                           ),
                                         ),
@@ -334,8 +334,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                     style: TextStyle(fontWeight: FontWeight.w800),
                                   ),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: DreamColors.lime,
-                                    foregroundColor: DreamColors.ink,
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: DreamColors.violetDeep,
                                     shape: const StadiumBorder(),
                                     elevation: 0,
                                   ),
@@ -371,8 +371,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                     icon: const Icon(Icons.add_rounded, size: 18),
                                     label: const Text('Thêm bài hát'),
                                     style: OutlinedButton.styleFrom(
-                                      foregroundColor: DreamColors.lime,
-                                      side: const BorderSide(color: DreamColors.lime),
+                                      foregroundColor: DreamColors.orchid,
+                                      side: const BorderSide(color: DreamColors.orchid),
                                       shape: const StadiumBorder(),
                                     ),
                                   ),
@@ -412,8 +412,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                   icon: const Icon(Icons.add_rounded),
                                   label: const Text('Thêm bài hát ngay'),
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: DreamColors.lime,
-                                    foregroundColor: DreamColors.ink,
+                                    backgroundColor: p.accent,
+                                    foregroundColor: p.accentInk,
                                   ),
                                 ),
                               ],

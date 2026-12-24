@@ -3,6 +3,7 @@ import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
+import 'dream_smooth_background.dart';
 
 /// Shared card showing the signed-in user's own uploaded tracks with inline
 /// Public / Private visibility toggles (and optional room playback action).
@@ -150,6 +151,11 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
           else
             ...tracks.map((track) {
               final isPublic = track.visibility == 'public';
+              final isMobile = MediaQuery.sizeOf(context).width < 980;
+              final wpActive =
+                  DreamWallpaperScope.maybeOf(context)?.isWallpaperActive ??
+                      false;
+              final useMobileGlassPill = isMobile && wpActive;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Container(
@@ -157,6 +163,12 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: p.surfaceSoft,
                     borderRadius: BorderRadius.circular(14),
+                    border: isMobile
+                        ? Border.all(
+                            color: p.border.withValues(alpha: 0.55),
+                            width: 0.8,
+                          )
+                        : null,
                   ),
                   child: Row(
                     children: [
@@ -190,9 +202,7 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
-                                color: isPublic
-                                    ? (p.isDark ? DreamColors.lime : const Color(0xFF2E6F1E))
-                                    : p.muted,
+                                color: isPublic ? p.accent : p.muted,
                               ),
                             ),
                           ],
@@ -227,10 +237,19 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(
-                            color: isPublic ? DreamColors.lime : p.surface,
+                            color: useMobileGlassPill
+                                ? (isPublic
+                                    ? Colors.white.withValues(alpha: 0.16)
+                                    : Colors.black.withValues(alpha: 0.24))
+                                : (isPublic ? p.accent : p.surfaceGlass),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
-                              color: isPublic ? DreamColors.ink : p.border,
+                              color: useMobileGlassPill
+                                  ? (isPublic
+                                      ? Colors.white.withValues(alpha: 0.34)
+                                      : Colors.white.withValues(alpha: 0.16))
+                                  : (isPublic ? p.accent : p.border),
+                              width: useMobileGlassPill ? 0.9 : 1.0,
                             ),
                           ),
                           child: Row(
@@ -239,7 +258,9 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                               Icon(
                                 isPublic ? Icons.public_rounded : Icons.lock_outline_rounded,
                                 size: 14,
-                                color: isPublic ? DreamColors.ink : p.ink,
+                                color: useMobileGlassPill
+                                    ? (isPublic ? Colors.white : Colors.white70)
+                                    : (isPublic ? p.accentInk : p.ink),
                               ),
                               const SizedBox(width: 4),
                               Text(
@@ -247,7 +268,9 @@ class ProfileVisibilityTracksCard extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w800,
-                                  color: isPublic ? DreamColors.ink : p.ink,
+                                  color: useMobileGlassPill
+                                      ? (isPublic ? Colors.white : Colors.white70)
+                                      : (isPublic ? p.accentInk : p.ink),
                                 ),
                               ),
                             ],

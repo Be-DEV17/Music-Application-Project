@@ -1,9 +1,14 @@
 export 'src/auth/jwt_service.dart';
+export 'src/config/music_provider_keys.dart';
 export 'src/models/music_models.dart';
 export 'src/repositories/in_memory_music_repository.dart';
 export 'src/repositories/music_repository.dart';
 export 'src/repositories/postgres_music_repository.dart';
 export 'src/routes/api_router.dart';
 export 'src/server_app.dart';
+export 'src/services/audius_catalog_service.dart';
+export 'src/services/deezer_itunes_catalog_service.dart';
+export 'src/services/embedded_metadata_service.dart';
 export 'src/services/jamendo_catalog_service.dart';
+export 'src/services/spotify_catalog_service.dart';
 export 'src/storage/audio_file_storage.dart';

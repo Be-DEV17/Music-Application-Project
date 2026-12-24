@@ -1546,6 +1546,261 @@ class InMemoryMusicRepository implements MusicRepository {
       room: _hydrateRoom(userId, room),
     );
   }
+
+  @override
+  Future<UserListeningInsights> getUserListeningInsights(
+    String userId, {
+    int days = 30,
+  }) async {
+    final user = _users[userId];
+    final cutoff = days > 0 ? DateTime.now().toUtc().subtract(Duration(days: days)) : null;
+    final entries = (_listeningHistory[userId] ?? const <ListeningHistoryEntry>[])
+        .where((e) {
+          if (cutoff == null) return true;
+          final dt = DateTime.tryParse(e.playedAt);
+          return dt == null || !dt.toUtc().isBefore(cutoff);
+        })
+        .toList();
+
+    final trackCounts = <String, int>{};
+    final artistCounts = <String, int>{};
+    final genreCounts = <String, int>{};
+    final hourCounts = <int, int>{};
+    var totalMs = 0;
+
+    for (final e in entries) {
+      final tid = e.track.id;
+      trackCounts[tid] = (trackCounts[tid] ?? 0) + 1;
+      artistCounts[e.track.artistName] = (artistCounts[e.track.artistName] ?? 0) + 1;
+      genreCounts[e.track.genreSlug] = (genreCounts[e.track.genreSlug] ?? 0) + 1;
+      totalMs += e.playedMs > 0 ? e.playedMs : 30000;
+      final dt = DateTime.tryParse(e.playedAt)?.toLocal();
+      if (dt != null) {
+        hourCounts[dt.hour] = (hourCounts[dt.hour] ?? 0) + 1;
+      }
+    }
+
+    final sortedArtists = artistCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedGenres = genreCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedHours = hourCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedTrackIds = trackCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final topTracks = <TrackItem>[];
+    for (final kv in sortedTrackIds.take(5)) {
+      final raw = _tracks[kv.key];
+      if (raw != null && _canViewTrack(userId, raw)) {
+        topTracks.add(_hydrateTrack(userId, raw));
+      }
+    }
+
+    final peakHour = sortedHours.isNotEmpty ? sortedHours.first.key : 21;
+    final totalMinutes = totalMs > 0 ? (totalMs / 60000).ceil() : 0;
+
+    return UserListeningInsights(
+      periodDays: days,
+      totalPlays: entries.length,
+      totalMinutes: totalMinutes,
+      uniqueTracksCount: trackCounts.length,
+      topGenre: sortedGenres.isNotEmpty ? sortedGenres.first.key : 'indie-viet',
+      peakHour: peakHour,
+      peakHourLabel: UserListeningInsights.formatPeakHourLabel(peakHour),
+      likedCount: user?.likedTrackIds.length ?? 0,
+      downloadedCount: user?.downloadedTrackIds.length ?? 0,
+      topArtists: sortedArtists
+          .take(5)
+          .map((e) => TopArtistStat(artistName: e.key, playCount: e.value))
+          .toList(),
+      topTracks: topTracks,
+    );
+  }
+
+  final Map<String, List<UserWallpaperItem>> _userWallpapers = {};
+  final Map<String, UserWallpaperSettings> _userWallpaperSettings = {};
+  final Map<String, TrackItem> _externalTracksCache = {};
+
+  @override
+  Future<UserWallpapersPayload> getUserWallpapers(String userId) async {
+    final items = List<UserWallpaperItem>.from(_userWallpapers[userId] ?? const []);
+    final settings =
+        _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    return UserWallpapersPayload(settings: settings, items: items);
+  }
+
+  @override
+  Future<UserWallpaperItem?> getWallpaperById(String wallpaperId) async {
+    for (final list in _userWallpapers.values) {
+      for (final item in list) {
+        if (item.id == wallpaperId) return item;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<UserWallpaperItem> createUserWallpaper({
+    required String wallpaperId,
+    required String userId,
+    required String name,
+    required String mediaType,
+    required String mimeType,
+    required String filePath,
+    required int fileSizeBytes,
+  }) async {
+    final created = UserWallpaperItem(
+      id: wallpaperId,
+      userId: userId,
+      name: name,
+      mediaType: mediaType,
+      mimeType: mimeType,
+      filePath: filePath,
+      fileSizeBytes: fileSizeBytes,
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    final list = _userWallpapers.putIfAbsent(userId, () => <UserWallpaperItem>[]);
+    list.insert(0, created);
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    _userWallpaperSettings[userId] = prev.copyWith(
+      activeWallpaperId: wallpaperId,
+      motionEnabled: mediaType == 'video' ? true : prev.motionEnabled,
+    );
+    return created;
+  }
+
+  @override
+  Future<UserWallpaperItem?> renameUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+    required String name,
+  }) async {
+    final list = _userWallpapers[userId];
+    if (list == null) return null;
+    final idx = list.indexWhere((w) => w.id == wallpaperId);
+    if (idx == -1) return null;
+    final old = list[idx];
+    final updated = UserWallpaperItem(
+      id: old.id,
+      userId: old.userId,
+      name: name,
+      mediaType: old.mediaType,
+      mimeType: old.mimeType,
+      filePath: old.filePath,
+      fileSizeBytes: old.fileSizeBytes,
+      createdAt: old.createdAt,
+    );
+    list[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<UserWallpaperItem?> deleteUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+  }) async {
+    final list = _userWallpapers[userId];
+    if (list == null) return null;
+    final idx = list.indexWhere((w) => w.id == wallpaperId);
+    if (idx == -1) return null;
+    final removed = list.removeAt(idx);
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    if (prev.activeWallpaperId == wallpaperId) {
+      _userWallpaperSettings[userId] = prev.copyWith(
+        activeWallpaperId: list.isNotEmpty ? list.first.id : 'none',
+      );
+    }
+    return removed;
+  }
+
+  @override
+  Future<List<UserWallpaperItem>> clearUserWallpapers(String userId) async {
+    final removed = List<UserWallpaperItem>.from(_userWallpapers[userId] ?? const []);
+    _userWallpapers[userId] = <UserWallpaperItem>[];
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    if (removed.any((w) => w.id == prev.activeWallpaperId)) {
+      _userWallpaperSettings[userId] = prev.copyWith(activeWallpaperId: 'none');
+    }
+    return removed;
+  }
+
+  @override
+  Future<UserWallpaperSettings> updateUserWallpaperSettings({
+    required String userId,
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) async {
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    final next = prev.copyWith(
+      activeWallpaperId: activeWallpaperId,
+      tone: tone,
+      fitMode: fitMode,
+      motionEnabled: motionEnabled,
+      dimOpacity: dimOpacity,
+      blurSigma: blurSigma,
+      glassOpacity: glassOpacity?.clamp(0.10, 0.85),
+    );
+    _userWallpaperSettings[userId] = next;
+    return next;
+  }
+
+  @override
+  Future<void> upsertExternalTracks(List<TrackItem> tracks) async {
+    for (final t in tracks) {
+      if (t.id.trim().isEmpty) continue;
+      _externalTracksCache[t.id] = t;
+    }
+  }
+
+  @override
+  Future<List<TrackItem>> searchExternalTracks({
+    required String query,
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    final q = query.trim().toLowerCase();
+    final cleanGenre = (genreSlug ?? '').trim().toLowerCase();
+    final matches = _externalTracksCache.values.where((t) {
+      if (sourceType != null &&
+          sourceType.trim().isNotEmpty &&
+          t.sourceType != sourceType.trim()) {
+        return false;
+      }
+      if (cleanGenre.isNotEmpty &&
+          cleanGenre != 'all' &&
+          t.genreSlug.toLowerCase() != cleanGenre) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return t.title.toLowerCase().contains(q) ||
+          t.artistName.toLowerCase().contains(q) ||
+          t.albumTitle.toLowerCase().contains(q) ||
+          t.genreSlug.toLowerCase().contains(q);
+    }).toList();
+    matches.sort((a, b) => b.playCount.compareTo(a.playCount));
+    return matches.take(limit.clamp(1, 50)).toList();
+  }
+
+  @override
+  Future<List<TrackItem>> getExternalTracks({
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    return searchExternalTracks(
+      query: '',
+      sourceType: sourceType,
+      genreSlug: genreSlug,
+      limit: limit,
+    );
+  }
 }
 
 class _ListeningRoomState {

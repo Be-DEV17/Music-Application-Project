@@ -34,14 +34,19 @@ services:
       JWT_SECRET: "dream_dev_jwt_secret_2026"
       STORAGE_DIR: "/app/storage/audio"
       JAMENDO_CLIENT_ID: "${JAMENDO_CLIENT_ID:-}"
+      SPOTIFY_CLIENT_ID: "${SPOTIFY_CLIENT_ID:-}"
+      SPOTIFY_CLIENT_SECRET: "${SPOTIFY_CLIENT_SECRET:-}"
+      SPOTIFY_MARKET: "${SPOTIFY_MARKET:-VN}"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-*}"
       TLS_CERT_PATH: "${TLS_CERT_PATH:-}"
       TLS_KEY_PATH: "${TLS_KEY_PATH:-}"
+      RELEASES_DIR: "/app/storage/releases"
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - audio_storage:/app/storage/audio
+      - ./dist:/app/storage/releases:ro
     healthcheck:
       test: [ "CMD", "wget", "-qO-", "http://localhost:8080/health" ]
       interval: 10s
@@ -83,6 +88,26 @@ services:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: dream_tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      proxy:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "--url", "http://proxy:8081"]
+
+  tunnel-named:
+    image: cloudflare/cloudflared:latest
+    container_name: dream_tunnel_named
+    profiles: ["tunnel-named"]
+    restart: unless-stopped
+    depends_on:
+      proxy:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
 
 volumes:
   postgres_data:

@@ -5,6 +5,8 @@ import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
 import '../widgets/dream_qr_matrix.dart';
+import '../widgets/dream_smooth_background.dart';
+import '../widgets/mini_player_bar.dart';
 import '../widgets/profile_visibility_tracks_card.dart';
 import 'upload_track_screen.dart';
 
@@ -23,6 +25,12 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
   int _roomSubTab = 0; // 0: Queue & Chat, 1: Members, 2: My Profile Tracks
 
   DreamAppController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(controller.refreshRooms);
+  }
 
   @override
   void dispose() {
@@ -209,8 +217,8 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                                       if (ctx.mounted) Navigator.of(ctx).pop();
                                     },
                                     style: FilledButton.styleFrom(
-                                      backgroundColor: DreamColors.lime,
-                                      foregroundColor: DreamColors.ink,
+                                      backgroundColor: DreamColors.violet,
+                                      foregroundColor: Colors.white,
                                       padding: const EdgeInsets.symmetric(horizontal: 12),
                                     ),
                                     child: const Text('Phát', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -344,8 +352,8 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                         Navigator.of(ctx).pop();
                       },
                       style: FilledButton.styleFrom(
-                        backgroundColor: DreamColors.lime,
-                        foregroundColor: DreamColors.ink,
+                        backgroundColor: DreamColors.violet,
+                        foregroundColor: Colors.white,
                       ),
                       icon: const Icon(Icons.share_rounded, size: 17),
                       label: const Text(
@@ -365,21 +373,74 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final room = controller.activeRoom;
-    return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        onRefresh: () async {
-          if (controller.activeRoom != null) {
-            await controller.syncActiveRoom();
-          } else {
-            await controller.refreshRooms();
-          }
-        },
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 170),
-          child: room == null ? _buildLobby(context) : _buildActiveRoom(context, room),
+    final p = context.dream;
+    return Scaffold(
+      backgroundColor: p.background,
+      body: DreamSmoothBackground(
+        child: AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) {
+            final room = controller.activeRoom;
+            return Stack(
+              children: [
+                SafeArea(
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 6, 14, 0),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              key: const Key('listen_together_back_btn'),
+                              tooltip: 'Quay lại Cá nhân',
+                              onPressed: () => Navigator.of(context).maybePop(),
+                              icon: Icon(Icons.arrow_back_rounded, color: p.ink),
+                            ),
+                            Text(
+                              'Cá nhân • Nghe chung',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: p.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: RefreshIndicator(
+                          onRefresh: () async {
+                            if (controller.activeRoom != null) {
+                              await controller.syncActiveRoom();
+                            } else {
+                              await controller.refreshRooms();
+                            }
+                          },
+                          child: SingleChildScrollView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 120),
+                            child: room == null
+                                ? _buildLobby(context)
+                                : _buildActiveRoom(context, room),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SafeArea(
+                    top: false,
+                    child: MiniPlayerBar(controller: controller),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -426,8 +487,12 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
           width: double.infinity,
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: DreamColors.darkCard,
-            borderRadius: BorderRadius.circular(22),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF2E1065), Color(0xFF5B21B6)],
+            ),
+            borderRadius: BorderRadius.circular(24),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -461,8 +526,8 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                         style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: DreamColors.lime,
-                        foregroundColor: DreamColors.ink,
+                        backgroundColor: Colors.white,
+                        foregroundColor: DreamColors.violetDeep,
                         shape: const StadiumBorder(),
                         elevation: 0,
                       ),
@@ -591,8 +656,8 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       key: Key('join_room_btn_${r.id}'),
                       onPressed: () => _joinById(r.id),
                       style: FilledButton.styleFrom(
-                        backgroundColor: DreamColors.lime,
-                        foregroundColor: DreamColors.ink,
+                        backgroundColor: DreamColors.violet,
+                        foregroundColor: Colors.white,
                       ),
                       child: const Text('Vào', style: TextStyle(fontWeight: FontWeight.w800)),
                     ),
@@ -684,9 +749,7 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
               '${pTrack.artistName} • ${inQueue ? "Đã có trong hàng chờ" : "Public"}',
               style: TextStyle(
                 fontSize: 11.5,
-                color: inQueue
-                    ? (p.isDark ? DreamColors.lime : const Color(0xFF2E6F1E))
-                    : p.muted,
+                color: inQueue ? p.accent : p.muted,
               ),
             ),
             trailing: Row(
@@ -748,15 +811,15 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                         decoration: BoxDecoration(
-                          color: DreamColors.lime,
+                          color: p.accent,
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
                           'Mã: ${room.code}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
-                            color: DreamColors.ink,
+                            color: p.accentInk,
                           ),
                         ),
                       ),
@@ -901,7 +964,9 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                         room.isPlaying
                             ? Icons.pause_circle_filled_rounded
                             : Icons.play_circle_fill_rounded,
-                        color: track == null ? Colors.white30 : DreamColors.lime,
+                        color: track == null
+                            ? Colors.white30
+                            : DreamColors.violetLight,
                         size: 40,
                       ),
                     ),
@@ -918,14 +983,14 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                   alignment: Alignment.centerLeft,
                   child: ActionChip(
                     key: const Key('resync_room_chip'),
-                    avatar: const Icon(Icons.sync_rounded, size: 15, color: DreamColors.ink),
-                    backgroundColor: DreamColors.lime,
+                    avatar: const Icon(Icons.sync_rounded, size: 15, color: DreamColors.violetDeep),
+                    backgroundColor: Colors.white,
                     label: const Text(
                       'Bạn đang nghe nhạc khác • Bấm để đồng bộ lại với nhóm',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: DreamColors.ink,
+                        color: DreamColors.violetDeep,
                       ),
                     ),
                     onPressed: () => controller.syncActiveRoom(forceSync: true),

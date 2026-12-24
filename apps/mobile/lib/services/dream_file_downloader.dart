@@ -14,3 +14,8 @@ Future<String> saveDownloadedAudioFile({
     mimeType: mimeType,
   );
 }
+
+/// Triggers a direct browser download for a remote URL (e.g. Android APK OTA).
+Future<bool> openExternalDownloadUrl(String url, {String? filename}) {
+  return impl.openExternalDownloadUrl(url, filename: filename);
+}

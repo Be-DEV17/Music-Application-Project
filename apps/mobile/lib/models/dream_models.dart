@@ -153,6 +153,7 @@ class DreamTrack {
     this.downloadCount = 0,
     this.sourceType = 'upload',
     this.externalStreamUrl = '',
+    this.externalUrl = '',
   });
 
   final String id;
@@ -173,6 +174,28 @@ class DreamTrack {
   final bool isDownloaded;
   final String sourceType;
   final String externalStreamUrl;
+  final String externalUrl;
+
+  bool get isSpotifyTrack => sourceType == 'spotify' || id.startsWith('sp_');
+
+  String get spotifyTrackId {
+    if (id.startsWith('sp_') && id.length > 3) return id.substring(3);
+    final match = RegExp(r'open\.spotify\.com/track/([A-Za-z0-9]+)')
+        .firstMatch(externalUrl);
+    return match?.group(1) ?? '';
+  }
+
+  String get spotifyWebUrl {
+    if (externalUrl.isNotEmpty) return externalUrl;
+    final spId = spotifyTrackId;
+    return spId.isNotEmpty ? 'https://open.spotify.com/track/$spId' : '';
+  }
+
+  String get spotifyEmbedUrl {
+    final spId = spotifyTrackId;
+    if (spId.isEmpty) return '';
+    return 'https://open.spotify.com/embed/track/$spId?utm_source=generator&theme=0';
+  }
 
   DreamTrack copyWith({
     bool? isLiked,
@@ -201,6 +224,7 @@ class DreamTrack {
       isDownloaded: isDownloaded ?? this.isDownloaded,
       sourceType: sourceType,
       externalStreamUrl: externalStreamUrl,
+      externalUrl: externalUrl,
     );
   }
 
@@ -224,6 +248,7 @@ class DreamTrack {
       isDownloaded: json['isDownloaded'] as bool? ?? false,
       sourceType: json['sourceType'] as String? ?? 'upload',
       externalStreamUrl: json['externalStreamUrl'] as String? ?? '',
+      externalUrl: json['externalUrl'] as String? ?? '',
     );
   }
 }
@@ -740,6 +765,73 @@ class DreamListeningRoom {
       messages: (json['messages'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(DreamRoomMessage.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DreamTopArtistStat {
+  const DreamTopArtistStat({
+    required this.artistName,
+    required this.playCount,
+  });
+
+  final String artistName;
+  final int playCount;
+
+  factory DreamTopArtistStat.fromJson(Map<String, dynamic> json) {
+    return DreamTopArtistStat(
+      artistName: json['artistName'] as String? ?? 'Nghệ sĩ',
+      playCount: (json['playCount'] as num? ?? 0).toInt(),
+    );
+  }
+}
+
+class DreamListeningInsights {
+  const DreamListeningInsights({
+    required this.periodDays,
+    required this.totalPlays,
+    required this.totalMinutes,
+    required this.uniqueTracksCount,
+    required this.topGenre,
+    required this.peakHour,
+    required this.peakHourLabel,
+    required this.likedCount,
+    required this.downloadedCount,
+    required this.topArtists,
+    required this.topTracks,
+  });
+
+  final int periodDays;
+  final int totalPlays;
+  final int totalMinutes;
+  final int uniqueTracksCount;
+  final String topGenre;
+  final int peakHour;
+  final String peakHourLabel;
+  final int likedCount;
+  final int downloadedCount;
+  final List<DreamTopArtistStat> topArtists;
+  final List<DreamTrack> topTracks;
+
+  factory DreamListeningInsights.fromJson(Map<String, dynamic> json) {
+    return DreamListeningInsights(
+      periodDays: (json['periodDays'] as num? ?? 30).toInt(),
+      totalPlays: (json['totalPlays'] as num? ?? 0).toInt(),
+      totalMinutes: (json['totalMinutes'] as num? ?? 0).toInt(),
+      uniqueTracksCount: (json['uniqueTracksCount'] as num? ?? 0).toInt(),
+      topGenre: json['topGenre'] as String? ?? 'indie-viet',
+      peakHour: (json['peakHour'] as num? ?? 21).toInt(),
+      peakHourLabel: json['peakHourLabel'] as String? ?? 'Buổi tối (21h)',
+      likedCount: (json['likedCount'] as num? ?? 0).toInt(),
+      downloadedCount: (json['downloadedCount'] as num? ?? 0).toInt(),
+      topArtists: (json['topArtists'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTopArtistStat.fromJson)
+          .toList(),
+      topTracks: (json['topTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
           .toList(),
     );
   }

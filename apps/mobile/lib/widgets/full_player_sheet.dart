@@ -1,8 +1,30 @@
+import 'dart:ui';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/dream_models.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import 'dream_artwork.dart';
+import 'dream_smooth_background.dart';
+
+/// Opens the full-width Dream Music Full Player sheet (responsive 2-column
+/// layout on Desktop & vertical gesture layout on Mobile) displaying the user's
+/// active custom wallpaper/live video background (or smooth song artwork).
+Future<void> showDreamFullPlayerSheet(
+  BuildContext context,
+  DreamAppController controller,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    enableDrag: false,
+    barrierColor: Colors.black.withValues(alpha: 0.32),
+    backgroundColor: Colors.transparent,
+    constraints: const BoxConstraints(maxWidth: double.infinity),
+    builder: (_) => FullPlayerSheet(controller: controller),
+  );
+}
 
 class FullPlayerSheet extends StatefulWidget {
   const FullPlayerSheet({super.key, required this.controller});
@@ -15,13 +37,15 @@ class FullPlayerSheet extends StatefulWidget {
 
 class _FullPlayerSheetState extends State<FullPlayerSheet> {
   bool _showLyricsPanel = false;
+  bool _showDesktopLyrics = true;
   double _dragOffsetY = 0;
   bool _isDraggingSheet = false;
+  double? _scrubValue;
 
   DreamAppController get controller => widget.controller;
 
   String _fmtMs(int ms) {
-    final totalSec = ms ~/ 1000;
+    final totalSec = (ms ~/ 1000).clamp(0, 35999);
     final min = totalSec ~/ 60;
     final sec = (totalSec % 60).toString().padLeft(2, '0');
     return '$min:$sec';
@@ -44,11 +68,12 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     setState(() => _isDraggingSheet = true);
   }
 
-  void _onSheetDragUpdate(DragUpdateDetails details) {
+  void _onSheetDragUpdate(DragUpdateDetails details, {required bool isWide}) {
     final dy = details.delta.dy;
     setState(() {
-      if (!_showLyricsPanel) {
-        final next = _dragOffsetY + (dy < 0 && _dragOffsetY <= 0 ? dy * 0.45 : dy);
+      if (isWide || !_showLyricsPanel) {
+        final next =
+            _dragOffsetY + (dy < 0 && _dragOffsetY <= 0 ? dy * 0.45 : dy);
         _dragOffsetY = next.clamp(-72.0, 440.0);
       } else {
         final next = _dragOffsetY + dy;
@@ -57,9 +82,14 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     });
   }
 
-  void _onSheetDragEnd(DragEndDetails details) {
+  void _onSheetDragEnd(DragEndDetails details, {required bool isWide}) {
     final v = details.primaryVelocity ?? 0;
-    if (!_showLyricsPanel) {
+    if (isWide) {
+      if (_dragOffsetY > 95 || v > 420) {
+        Navigator.of(context).pop();
+        return;
+      }
+    } else if (!_showLyricsPanel) {
       if (_dragOffsetY > 95 || v > 420) {
         Navigator.of(context).pop();
         return;
@@ -181,7 +211,10 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                               ),
                               Text(
                                 '${queue.length} bài hát • Kéo thả để sắp xếp',
-                                style: const TextStyle(color: Colors.white54, fontSize: 12),
+                                style: const TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 12,
+                                ),
                               ),
                             ],
                           ),
@@ -221,7 +254,9 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                                 final isCurrent = item.id == currentId;
                                 return ListTile(
                                   key: ValueKey('queue_item_${item.id}'),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
                                   leading: DreamArtwork(
                                     seed: item.id,
                                     imageUrl: item.coverUrl,
@@ -234,7 +269,9 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: isCurrent ? DreamColors.lime : Colors.white,
+                                      color: isCurrent
+                                          ? DreamColors.lime
+                                          : Colors.white,
                                       fontWeight: FontWeight.w700,
                                       fontSize: 14,
                                     ),
@@ -259,8 +296,8 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                                             color: Colors.white54,
                                             size: 18,
                                           ),
-                                          onPressed: () =>
-                                              controller.removeFromQueue(item.id),
+                                          onPressed: () => controller
+                                              .removeFromQueue(item.id),
                                         ),
                                       ReorderableDragStartListener(
                                         index: idx,
@@ -286,6 +323,251 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     );
   }
 
+  Widget _buildFullBleedSongBackground(
+    BuildContext context,
+    DreamTrack track,
+  ) {
+    final wp = DreamWallpaperScope.maybeOf(context);
+    if (wp != null && wp.isWallpaperActive) {
+      return Positioned.fill(
+        child: RepaintBoundary(
+          child: DreamSmoothBackground(
+            key: const Key('full_player_custom_wallpaper_bg'),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.24),
+                    Colors.black.withValues(alpha: 0.34),
+                    Colors.black.withValues(alpha: 0.54),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final ambient = DreamArtwork.ambientColorsForSeed(track.id);
+    final hasCover = track.coverUrl.trim().isNotEmpty;
+
+    return Positioned.fill(
+      child: RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (hasCover)
+              Transform.scale(
+                scale: 1.08,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  child: CachedNetworkImage(
+                    imageUrl: track.coverUrl.trim(),
+                    fit: BoxFit.cover,
+                    memCacheWidth: 256,
+                    filterQuality: FilterQuality.low,
+                    width: double.infinity,
+                    height: double.infinity,
+                    placeholder: (_, _) => DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: ambient,
+                        ),
+                      ),
+                    ),
+                    errorWidget: (_, _, _) => DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: ambient,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      ambient.first,
+                      const Color(0xFF4C1D95),
+                      const Color(0xFF1A0D35),
+                    ],
+                  ),
+                ),
+              ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: hasCover
+                      ? [
+                          ambient.first.withValues(alpha: 0.56),
+                          const Color(0xFF2C1364).withValues(alpha: 0.58),
+                          const Color(0xFF120826).withValues(alpha: 0.80),
+                        ]
+                      : [
+                          Colors.black.withValues(alpha: 0.14),
+                          Colors.black.withValues(alpha: 0.34),
+                          Colors.black.withValues(alpha: 0.56),
+                        ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSeekSlider(int durationMs) {
+    return ValueListenableBuilder<int>(
+      valueListenable: controller.positionMsNotifier,
+      builder: (context, posMs, _) {
+        final effectiveMs = _scrubValue != null
+            ? (_scrubValue! * durationMs).round()
+            : posMs;
+        final progress =
+            (_scrubValue ?? (posMs / durationMs)).clamp(0.0, 1.0);
+        return Column(
+          children: [
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: DreamColors.orchid,
+                inactiveTrackColor: Colors.white24,
+                thumbColor: Colors.white,
+                overlayColor: DreamColors.orchid.withValues(alpha: 0.22),
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 6.5,
+                ),
+              ),
+              child: Slider(
+                key: const Key('full_player_seek_slider'),
+                value: progress,
+                onChanged: (v) {
+                  setState(() => _scrubValue = v);
+                },
+                onChangeEnd: (v) {
+                  setState(() => _scrubValue = null);
+                  controller.seekTo((v * durationMs).round());
+                },
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _fmtMs(effectiveMs),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  _fmtMs(durationMs),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPlaybackControls(DreamTrack track) {
+    final repeatMode = controller.repeatMode;
+    final repeatTooltip = switch (repeatMode) {
+      DreamRepeatMode.off => 'Lặp lại: Tắt',
+      DreamRepeatMode.all => 'Lặp lại: Tất cả',
+      DreamRepeatMode.one => 'Lặp lại: 1 bài',
+    };
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _PlayerModeButton(
+          buttonKey: const Key('player_shuffle_btn'),
+          icon: Icons.shuffle_rounded,
+          active: controller.isShuffleEnabled,
+          tooltip: controller.isShuffleEnabled
+              ? 'Phát ngẫu nhiên: Bật'
+              : 'Phát ngẫu nhiên: Tắt',
+          onPressed: controller.toggleShuffle,
+        ),
+        IconButton(
+          key: const Key('player_prev_btn'),
+          onPressed: controller.skipPrevious,
+          icon: const Icon(
+            Icons.skip_previous_rounded,
+            color: Colors.white,
+            size: 36,
+          ),
+        ),
+        Container(
+          width: 68,
+          height: 68,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: IconButton(
+            key: const Key('player_play_pause_btn'),
+            onPressed: controller.togglePlayPause,
+            icon: Icon(
+              controller.isPlaying
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+              color: DreamColors.ink,
+              size: 38,
+            ),
+          ),
+        ),
+        IconButton(
+          key: const Key('player_next_btn'),
+          onPressed: controller.skipNext,
+          icon: const Icon(
+            Icons.skip_next_rounded,
+            color: Colors.white,
+            size: 36,
+          ),
+        ),
+        _PlayerModeButton(
+          buttonKey: const Key('player_repeat_btn'),
+          icon: repeatMode == DreamRepeatMode.one
+              ? Icons.repeat_one_rounded
+              : Icons.repeat_rounded,
+          active: repeatMode != DreamRepeatMode.off,
+          tooltip: repeatTooltip,
+          onPressed: controller.cycleRepeatMode,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -296,119 +578,487 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
         final durationMs = track.durationMs > 0 ? track.durationMs : 180000;
         final sleepMinutes = controller.user?.sleepTimerMinutes ?? 0;
 
-        return AnimatedContainer(
-          duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          transform: Matrix4.translationValues(0, _dragOffsetY, 0),
-          child: GestureDetector(
-            key: const Key('full_player_drag_surface'),
-            behavior: HitTestBehavior.opaque,
-            onVerticalDragStart: _onSheetDragStart,
-            onVerticalDragUpdate: _onSheetDragUpdate,
-            onVerticalDragEnd: _onSheetDragEnd,
-            onVerticalDragCancel: _onSheetDragCancel,
-            child: Container(
-              height: MediaQuery.of(context).size.height * 0.92,
-              decoration: const BoxDecoration(
-                color: DreamColors.darkSurface,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-              ),
-              padding: const EdgeInsets.fromLTRB(22, 12, 22, 20),
-              child: Column(
-                children: [
-                  // Interactive drag handle replacing the old down-arrow button
-                  Container(
-                    key: const Key('player_drag_handle'),
-                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 28),
-                    child: Container(
-                      width: 48,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: _isDraggingSheet ? DreamColors.lime : Colors.white30,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 780;
+            final sheetHeight = MediaQuery.of(context).size.height *
+                (isWide ? 0.94 : 0.92);
+
+            return AnimatedContainer(
+              duration: _isDraggingSheet
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              transform: Matrix4.translationValues(0, _dragOffsetY, 0),
+              child: GestureDetector(
+                key: const Key('full_player_drag_surface'),
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragStart: _onSheetDragStart,
+                onVerticalDragUpdate: (d) =>
+                    _onSheetDragUpdate(d, isWide: isWide),
+                onVerticalDragEnd: (d) => _onSheetDragEnd(d, isWide: isWide),
+                onVerticalDragCancel: _onSheetDragCancel,
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(28),
+                  ),
+                  child: SizedBox(
+                    height: sheetHeight,
+                    width: double.infinity,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _buildFullBleedSongBackground(context, track),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            isWide ? 36 : 22,
+                            12,
+                            isWide ? 36 : 22,
+                            20,
+                          ),
+                          child: Column(
+                            children: [
+                              // Interactive drag handle pill
+                              Container(
+                                key: const Key('player_drag_handle'),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 28,
+                                ),
+                                child: Container(
+                                  width: 48,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: _isDraggingSheet
+                                        ? DreamColors.orchid
+                                        : Colors.white30,
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              // Top bar matching Dream Violet Silk Preview
+                              Row(
+                                children: [
+                                  FilledButton.tonalIcon(
+                                    key: const Key('full_player_minimize_btn'),
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          Colors.white.withValues(alpha: 0.14),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                      shape: const StadiumBorder(),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.chevron_left_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text(
+                                      'Thu nhỏ',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Center(
+                                      child: Text(
+                                        sleepMinutes > 0
+                                            ? 'ĐANG PHÁT • HẸN GIỜ ${sleepMinutes}P'
+                                            : 'ĐANG PHÁT • DREAM VIOLET',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 1.2,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    key: const Key('player_queue_btn'),
+                                    tooltip: 'Danh sách phát tiếp theo',
+                                    onPressed: _openQueueSheet,
+                                    icon: const Icon(
+                                      Icons.queue_music_rounded,
+                                      color: Colors.white70,
+                                      size: 24,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: track.isDownloaded
+                                        ? 'Đã tải về'
+                                        : 'Tải bài hát',
+                                    onPressed: () async {
+                                      if (track.isDownloaded) {
+                                        await controller
+                                            .toggleDownloadCurrentTrack();
+                                      } else {
+                                        await controller
+                                            .downloadTrackToDevice(track);
+                                      }
+                                    },
+                                    icon: Icon(
+                                      track.isDownloaded
+                                          ? Icons.download_done_rounded
+                                          : Icons.download_rounded,
+                                      color: track.isDownloaded
+                                          ? DreamColors.orchid
+                                          : Colors.white70,
+                                      size: 22,
+                                    ),
+                                  ),
+                                  if (isWide) ...[
+                                    const SizedBox(width: 4),
+                                    FilledButton.icon(
+                                      key: const Key('full_player_lyrics_pill'),
+                                      onPressed: () => setState(
+                                        () => _showDesktopLyrics =
+                                            !_showDesktopLyrics,
+                                      ),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: _showDesktopLyrics
+                                            ? Colors.white
+                                            : Colors.white
+                                                .withValues(alpha: 0.14),
+                                        foregroundColor: _showDesktopLyrics
+                                            ? DreamColors.ink
+                                            : Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 8,
+                                        ),
+                                        shape: const StadiumBorder(),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.lyrics_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Lyrics',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              Expanded(
+                                child: isWide
+                                    ? _buildWideDesktopLayout(track, durationMs)
+                                    : AnimatedSwitcher(
+                                        duration:
+                                            const Duration(milliseconds: 240),
+                                        child: _showLyricsPanel
+                                            ? _buildExpandedLyricsView(track)
+                                            : _buildArtworkPlayerView(
+                                                track,
+                                                durationMs,
+                                              ),
+                                      ),
+                              ),
+                              if (isWide) ...[
+                                const SizedBox(height: 8),
+                                const Text(
+                                  '5 nút điều khiển chuẩn • Kéo thả 2 chiều lên/xuống',
+                                  style: TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      IconButton(
-                        key: const Key('player_queue_btn'),
-                        tooltip: 'Danh sách phát tiếp theo',
-                        onPressed: _openQueueSheet,
-                        icon: const Icon(
-                          Icons.queue_music_rounded,
-                          color: Colors.white70,
-                          size: 26,
-                        ),
-                      ),
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            _showLyricsPanel
-                                ? 'Lời bài hát • ${track.title}'
-                                : (sleepMinutes > 0
-                                    ? 'HTTP Stream • ${controller.grantedQuality.toUpperCase()} • ${sleepMinutes}p'
-                                    : 'HTTP Stream • ${controller.grantedQuality.toUpperCase()}'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: DreamColors.lime,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () async {
-                          if (track.isDownloaded) {
-                            await controller.toggleDownloadCurrentTrack();
-                          } else {
-                            await controller.downloadTrackToDevice(track);
-                          }
-                        },
-                        icon: Icon(
-                          track.isDownloaded
-                              ? Icons.download_done_rounded
-                              : Icons.download_rounded,
-                          color: track.isDownloaded ? DreamColors.lime : Colors.white70,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 240),
-                      child: _showLyricsPanel
-                          ? _buildExpandedLyricsView(track)
-                          : _buildArtworkPlayerView(track, durationMs),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _buildArtworkPlayerView(DreamTrack track, int durationMs) {
-    final repeatMode = controller.repeatMode;
-    final repeatTooltip = switch (repeatMode) {
-      DreamRepeatMode.off => 'Lặp lại: Tắt',
-      DreamRepeatMode.all => 'Lặp lại: Tất cả',
-      DreamRepeatMode.one => 'Lặp lại: 1 bài',
-    };
+  Widget _buildWideDesktopLayout(DreamTrack track, int durationMs) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              flex: 5,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            blurRadius: 34,
+                            offset: const Offset(0, 14),
+                          ),
+                        ],
+                      ),
+                      child: DreamArtwork(
+                        seed: track.id,
+                        imageUrl: track.coverUrl,
+                        width: 280,
+                        height: 280,
+                        borderRadius: 28,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 26),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              track.albumTitle.isNotEmpty
+                                  ? '${track.artistName} • ${track.albumTitle}'
+                                  : track.artistName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          onPressed: controller.toggleLikeCurrentTrack,
+                          icon: Icon(
+                            track.isLiked
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            color: track.isLiked
+                                ? DreamColors.orchid
+                                : Colors.white70,
+                            size: 26,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _buildSeekSlider(durationMs),
+                  const SizedBox(height: 12),
+                  _buildPlaybackControls(track),
+                ],
+              ),
+            ),
+            if (_showDesktopLyrics) ...[
+              const SizedBox(width: 44),
+              Expanded(
+                flex: 5,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 460),
+                  child: _buildDesktopLyricsCard(track),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
+  Widget _buildDesktopLyricsCard(DreamTrack track) {
+    final lines = controller.currentLyrics;
+    final wp = DreamWallpaperScope.maybeOf(context);
+    final glassAlpha = (wp != null && wp.isWallpaperActive)
+        ? (wp.glassOpacity + 0.08).clamp(0.14, 0.72)
+        : 0.14;
+    // Translucent glass card without expensive BackdropFilter for locked 60fps smoothness
+    return Container(
+      key: const Key('desktop_synced_lyrics_card'),
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: (wp != null && wp.isWallpaperActive)
+            ? Colors.black.withValues(alpha: glassAlpha)
+            : Colors.white.withValues(alpha: glassAlpha),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.lyrics_outlined,
+                    color: Colors.white70,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'LỜI BÀI HÁT ĐỒNG BỘ',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ),
+                  if (track.isOwner)
+                    TextButton.icon(
+                      key: const Key('edit_lyrics_btn'),
+                      onPressed: _openEditLyricsDialog,
+                      style: TextButton.styleFrom(
+                        foregroundColor: DreamColors.orchid,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                      ),
+                      icon: const Icon(Icons.edit_note_rounded, size: 17),
+                      label: const Text(
+                        'Sửa lời',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Expanded(
+                child: lines.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.music_note_rounded,
+                              color: Colors.white30,
+                              size: 40,
+                            ),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'Bài hát này chưa có lời đồng bộ.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 15,
+                              ),
+                            ),
+                            if (track.isOwner) ...[
+                              const SizedBox(height: 14),
+                              FilledButton.icon(
+                                onPressed: _openEditLyricsDialog,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: DreamColors.violetDeep,
+                                  shape: const StadiumBorder(),
+                                ),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text(
+                                  'Thêm lời bài hát',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      )
+                    : ValueListenableBuilder<int>(
+                        valueListenable: controller.positionMsNotifier,
+                        builder: (context, posMs, _) {
+                          final activeIdx = _activeLyricIndex(lines, posMs);
+                          return ListView.separated(
+                            itemCount: lines.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 14),
+                            itemBuilder: (_, idx) {
+                              final line = lines[idx];
+                              final isActive = idx == activeIdx;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => controller.seekTo(line.timeMs),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 4),
+                                  child: Text(
+                                    line.line,
+                                    style: TextStyle(
+                                      fontSize: isActive ? 22 : 16,
+                                      height: 1.38,
+                                      fontWeight: isActive
+                                          ? FontWeight.w900
+                                          : FontWeight.w500,
+                                      color: isActive
+                                          ? Colors.white
+                                          : Colors.white.withValues(
+                                              alpha: idx < activeIdx
+                                                  ? 0.42
+                                                  : 0.65,
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+  }
+
+  Widget _buildArtworkPlayerView(DreamTrack track, int durationMs) {
     return Column(
       key: const ValueKey('artwork_player_view'),
       children: [
@@ -450,97 +1100,19 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
             IconButton(
               onPressed: controller.toggleLikeCurrentTrack,
               icon: Icon(
-                track.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                color: track.isLiked ? DreamColors.lime : Colors.white70,
+                track.isLiked
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                color: track.isLiked ? DreamColors.orchid : Colors.white70,
                 size: 28,
               ),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        ValueListenableBuilder<int>(
-          valueListenable: controller.positionMsNotifier,
-          builder: (context, posMs, _) {
-            final progress = (posMs / durationMs).clamp(0.0, 1.0);
-            return Column(
-              children: [
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: DreamColors.lime,
-                    inactiveTrackColor: Colors.white24,
-                    thumbColor: DreamColors.lime,
-                    trackHeight: 3,
-                  ),
-                  child: Slider(
-                    value: progress,
-                    onChanged: (v) => controller.seekTo((v * durationMs).round()),
-                  ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(_fmtMs(posMs),
-                        style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                    Text(_fmtMs(durationMs),
-                        style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
+        _buildSeekSlider(durationMs),
         const SizedBox(height: 10),
-        // 5-button Spotify-style playback bar: Shuffle - Previous - Play/Pause - Next - Repeat
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _PlayerModeButton(
-              buttonKey: const Key('player_shuffle_btn'),
-              icon: Icons.shuffle_rounded,
-              active: controller.isShuffleEnabled,
-              tooltip: controller.isShuffleEnabled
-                  ? 'Phát ngẫu nhiên: Bật'
-                  : 'Phát ngẫu nhiên: Tắt',
-              onPressed: controller.toggleShuffle,
-            ),
-            IconButton(
-              key: const Key('player_prev_btn'),
-              onPressed: controller.skipPrevious,
-              icon: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 36),
-            ),
-            Container(
-              width: 66,
-              height: 66,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-              child: IconButton(
-                key: const Key('player_play_pause_btn'),
-                onPressed: controller.togglePlayPause,
-                icon: Icon(
-                  controller.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  color: DreamColors.ink,
-                  size: 38,
-                ),
-              ),
-            ),
-            IconButton(
-              key: const Key('player_next_btn'),
-              onPressed: controller.skipNext,
-              icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 36),
-            ),
-            _PlayerModeButton(
-              buttonKey: const Key('player_repeat_btn'),
-              icon: repeatMode == DreamRepeatMode.one
-                  ? Icons.repeat_one_rounded
-                  : Icons.repeat_rounded,
-              active: repeatMode != DreamRepeatMode.off,
-              tooltip: repeatTooltip,
-              onPressed: controller.cycleRepeatMode,
-            ),
-          ],
-        ),
+        _buildPlaybackControls(track),
         const SizedBox(height: 14),
         // Swipe-up / tap Spotify-style Lyrics pill bar
         InkWell(
@@ -551,9 +1123,11 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFF23281E),
+              color: Colors.white.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white12),
+              border: Border.all(
+                color: DreamColors.violetLight.withValues(alpha: 0.28),
+              ),
             ),
             child: ValueListenableBuilder<int>(
               valueListenable: controller.positionMsNotifier,
@@ -565,7 +1139,11 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                     : 'Kéo lên để xem lời • Kéo xuống để đóng';
                 return Row(
                   children: [
-                    const Icon(Icons.lyrics_rounded, color: DreamColors.lime, size: 20),
+                    const Icon(
+                      Icons.lyrics_rounded,
+                      color: DreamColors.orchid,
+                      size: 20,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -574,7 +1152,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                           const Text(
                             'LỜI BÀI HÁT',
                             style: TextStyle(
-                              color: DreamColors.lime,
+                              color: DreamColors.orchid,
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.8,
@@ -594,8 +1172,11 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                         ],
                       ),
                     ),
-                    const Icon(Icons.keyboard_arrow_up_rounded,
-                        color: Colors.white70, size: 22),
+                    const Icon(
+                      Icons.keyboard_arrow_up_rounded,
+                      color: Colors.white70,
+                      size: 22,
+                    ),
                   ],
                 );
               },
@@ -613,11 +1194,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF262D1F), Color(0xFF151713)],
-        ),
+        color: Colors.black.withValues(alpha: 0.38),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.white12),
       ),
@@ -651,7 +1228,10 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                       track.artistName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white60, fontSize: 12),
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ),
@@ -661,7 +1241,10 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                   key: const Key('edit_lyrics_btn'),
                   tooltip: 'Thêm / sửa lời bài hát',
                   onPressed: _openEditLyricsDialog,
-                  icon: const Icon(Icons.edit_note_rounded, color: DreamColors.lime),
+                  icon: const Icon(
+                    Icons.edit_note_rounded,
+                    color: DreamColors.orchid,
+                  ),
                 ),
             ],
           ),
@@ -672,8 +1255,11 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.music_note_rounded,
-                            color: Colors.white30, size: 42),
+                        const Icon(
+                          Icons.music_note_rounded,
+                          color: Colors.white30,
+                          size: 42,
+                        ),
                         const SizedBox(height: 10),
                         const Text(
                           'Bài hát này chưa có lời đồng bộ.',
@@ -684,8 +1270,8 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                           FilledButton.icon(
                             onPressed: _openEditLyricsDialog,
                             style: FilledButton.styleFrom(
-                              backgroundColor: DreamColors.lime,
-                              foregroundColor: DreamColors.ink,
+                              backgroundColor: Colors.white,
+                              foregroundColor: DreamColors.violetDeep,
                             ),
                             icon: const Icon(Icons.add_rounded),
                             label: const Text(
@@ -717,10 +1303,14 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                                 style: TextStyle(
                                   fontSize: isActive ? 22 : 17,
                                   height: 1.35,
-                                  fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
+                                  fontWeight: isActive
+                                      ? FontWeight.w900
+                                      : FontWeight.w600,
                                   color: isActive
-                                      ? DreamColors.lime
-                                      : Colors.white.withValues(alpha: idx < activeIdx ? 0.38 : 0.65),
+                                      ? DreamColors.orchid
+                                      : Colors.white.withValues(
+                                          alpha: idx < activeIdx ? 0.38 : 0.65,
+                                        ),
                                 ),
                               ),
                             ),
@@ -747,7 +1337,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                   controller.isPlaying
                       ? Icons.pause_circle_filled_rounded
                       : Icons.play_circle_filled_rounded,
-                  color: DreamColors.lime,
+                  color: DreamColors.orchid,
                   size: 40,
                 ),
               ),
@@ -791,7 +1381,7 @@ class _PlayerModeButton extends StatelessWidget {
             onPressed: onPressed,
             icon: Icon(
               icon,
-              color: active ? DreamColors.lime : Colors.white70,
+              color: active ? DreamColors.orchid : Colors.white70,
               size: 24,
             ),
           ),
@@ -800,7 +1390,7 @@ class _PlayerModeButton extends StatelessWidget {
             width: active ? 4.5 : 0,
             height: active ? 4.5 : 0,
             decoration: const BoxDecoration(
-              color: DreamColors.lime,
+              color: DreamColors.orchid,
               shape: BoxShape.circle,
             ),
           ),

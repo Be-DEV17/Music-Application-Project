@@ -170,6 +170,7 @@ class TrackItem {
     this.skipCount = 0,
     this.sourceType = 'upload',
     this.externalStreamUrl = '',
+    this.externalUrl = '',
   });
 
   final String id;
@@ -197,6 +198,7 @@ class TrackItem {
   final List<LyricLine> lyrics;
   final String sourceType;
   final String externalStreamUrl;
+  final String externalUrl;
 
   TrackItem copyWith({
     String? title,
@@ -239,6 +241,7 @@ class TrackItem {
         lyrics: lyrics ?? this.lyrics,
         sourceType: sourceType,
         externalStreamUrl: externalStreamUrl,
+        externalUrl: externalUrl,
       );
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
@@ -266,6 +269,7 @@ class TrackItem {
         'isDownloaded': isDownloaded,
         'sourceType': sourceType,
         'externalStreamUrl': externalStreamUrl,
+        'externalUrl': externalUrl,
       };
 }
 
@@ -826,5 +830,170 @@ class ListeningRoom {
             availableTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
         'members': members.map((m) => m.toJson()).toList(),
         'messages': messages.map((m) => m.toJson()).toList(),
+      };
+}
+
+class TopArtistStat {
+  const TopArtistStat({
+    required this.artistName,
+    required this.playCount,
+  });
+
+  final String artistName;
+  final int playCount;
+
+  Map<String, dynamic> toJson() => {
+        'artistName': artistName,
+        'playCount': playCount,
+      };
+}
+
+class UserListeningInsights {
+  const UserListeningInsights({
+    required this.periodDays,
+    required this.totalPlays,
+    required this.totalMinutes,
+    required this.uniqueTracksCount,
+    required this.topGenre,
+    required this.peakHour,
+    required this.peakHourLabel,
+    required this.likedCount,
+    required this.downloadedCount,
+    required this.topArtists,
+    required this.topTracks,
+  });
+
+  final int periodDays;
+  final int totalPlays;
+  final int totalMinutes;
+  final int uniqueTracksCount;
+  final String topGenre;
+  final int peakHour;
+  final String peakHourLabel;
+  final int likedCount;
+  final int downloadedCount;
+  final List<TopArtistStat> topArtists;
+  final List<TrackItem> topTracks;
+
+  static String formatPeakHourLabel(int hour) {
+    if (hour >= 5 && hour < 11) return 'Buổi sáng (${hour}h)';
+    if (hour >= 11 && hour < 14) return 'Giờ trưa (${hour}h)';
+    if (hour >= 14 && hour < 18) return 'Buổi chiều (${hour}h)';
+    if (hour >= 18 && hour < 22) return 'Buổi tối (${hour}h)';
+    return 'Đêm khuya (${hour}h)';
+  }
+
+  Map<String, dynamic> toJson({String? viewerUserId}) => {
+        'periodDays': periodDays,
+        'totalPlays': totalPlays,
+        'totalMinutes': totalMinutes,
+        'uniqueTracksCount': uniqueTracksCount,
+        'topGenre': topGenre,
+        'peakHour': peakHour,
+        'peakHourLabel': peakHourLabel,
+        'likedCount': likedCount,
+        'downloadedCount': downloadedCount,
+        'topArtists': topArtists.map((a) => a.toJson()).toList(),
+        'topTracks': topTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+      };
+}
+
+class UserWallpaperItem {
+  const UserWallpaperItem({
+    required this.id,
+    required this.userId,
+    required this.name,
+    required this.mediaType,
+    required this.mimeType,
+    required this.filePath,
+    required this.fileSizeBytes,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String name;
+  final String mediaType; // 'image' | 'video'
+  final String mimeType;
+  final String filePath;
+  final int fileSizeBytes;
+  final String createdAt;
+
+  bool get isVideo => mediaType == 'video';
+
+  Map<String, dynamic> toJson({required String origin}) => {
+        'id': id,
+        'name': name,
+        'mediaType': mediaType,
+        'isVideo': isVideo,
+        'mimeType': mimeType,
+        'fileSizeBytes': fileSizeBytes,
+        'mediaUrl': '$origin/api/v1/wallpapers/$id/media',
+        'createdAt': createdAt,
+      };
+}
+
+class UserWallpaperSettings {
+  const UserWallpaperSettings({
+    this.activeWallpaperId = 'none',
+    this.tone = 'obsidian',
+    this.fitMode = 'cover',
+    this.motionEnabled = true,
+    this.dimOpacity = 0.14,
+    this.blurSigma = 0.0,
+    this.glassOpacity = 0.42,
+  });
+
+  final String activeWallpaperId;
+  final String tone;
+  final String fitMode;
+  final bool motionEnabled;
+  final double dimOpacity;
+  final double blurSigma;
+  final double glassOpacity;
+
+  UserWallpaperSettings copyWith({
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) {
+    return UserWallpaperSettings(
+      activeWallpaperId: activeWallpaperId ?? this.activeWallpaperId,
+      tone: tone ?? this.tone,
+      fitMode: fitMode ?? this.fitMode,
+      motionEnabled: motionEnabled ?? this.motionEnabled,
+      dimOpacity: dimOpacity ?? this.dimOpacity,
+      blurSigma: blurSigma ?? this.blurSigma,
+      glassOpacity: glassOpacity ?? this.glassOpacity,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'activeWallpaperId': activeWallpaperId,
+        'tone': tone,
+        'fitMode': fitMode,
+        'motionEnabled': motionEnabled,
+        'dimOpacity': dimOpacity,
+        'blurSigma': blurSigma,
+        'glassOpacity': glassOpacity,
+      };
+}
+
+class UserWallpapersPayload {
+  const UserWallpapersPayload({
+    required this.settings,
+    required this.items,
+  });
+
+  final UserWallpaperSettings settings;
+  final List<UserWallpaperItem> items;
+
+  Map<String, dynamic> toJson({required String origin}) => {
+        'settings': settings.toJson(),
+        'items': items.map((w) => w.toJson(origin: origin)).toList(),
       };
 }
