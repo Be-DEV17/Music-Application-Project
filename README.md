@@ -162,7 +162,7 @@ curl.exe -k https://localhost/version.json
 curl.exe -k https://localhost/api/v1/app/android-info
 ```
 
-Kết quả Health chuẩn: `{"status":"ok","service":"dream-music-server",...}` (`HTTP 200`).
+Kết quả Health : `{"status":"ok","service":"dream-music-server",...}` (`HTTP 200`).
 
 ---
 
