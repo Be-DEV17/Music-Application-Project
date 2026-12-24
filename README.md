@@ -280,19 +280,3 @@ Copy-Item -Force .\build\app\outputs\flutter-apk\app-release.apk ..\..\dist\drea
 
 ---
 
-## 8. Chạy Kiểm Thử Tự Động & Đẩy Code Lên Nhánh `DEV`
-
-```powershell
-# Kiểm tra Backend (17 integration tests)
-cd apps\server
-dart analyze --fatal-infos
-dart test
-
-# Kiểm tra Flutter Client (9 widget & unit tests)
-cd apps\mobile
-flutter analyze
-flutter test
-
-# Script kiểm thử & push nhánh DEV
-powershell -ExecutionPolicy Bypass -File .\scripts\test_and_push_dev.ps1 -CommitMessage "feat: update Dream Music"
-```
