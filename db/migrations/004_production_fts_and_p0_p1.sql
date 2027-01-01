@@ -22,8 +22,53 @@ IMMUTABLE
 PARALLEL SAFE
 STRICT
 AS $$
-  SELECT unaccent('unaccent', $1);
+  SELECT public.unaccent('public.unaccent', $1);
 $$;
+
+-- User wallpapers & external catalog cache (ensured in SQL migrations before GIN indexes)
+CREATE TABLE IF NOT EXISTS user_wallpapers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  media_type TEXT NOT NULL DEFAULT 'image',
+  mime_type TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  file_size_bytes BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_wallpapers_user_created
+  ON user_wallpapers (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_wallpaper_settings (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  active_wallpaper_id TEXT NOT NULL DEFAULT 'none',
+  tone TEXT NOT NULL DEFAULT 'obsidian',
+  fit_mode TEXT NOT NULL DEFAULT 'cover',
+  motion_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  dim_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.14,
+  blur_sigma DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+  glass_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.42,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS external_tracks_cache (
+  id TEXT PRIMARY KEY,
+  source_type TEXT NOT NULL DEFAULT 'spotify',
+  title TEXT NOT NULL,
+  artist_id TEXT NOT NULL DEFAULT '',
+  artist_name TEXT NOT NULL,
+  album_id TEXT NOT NULL DEFAULT '',
+  album_title TEXT NOT NULL DEFAULT '',
+  duration_ms INT NOT NULL DEFAULT 180000,
+  cover_url TEXT NOT NULL DEFAULT '',
+  genre_slug TEXT NOT NULL DEFAULT 'v-pop',
+  external_stream_url TEXT NOT NULL DEFAULT '',
+  external_url TEXT NOT NULL DEFAULT '',
+  popularity INT NOT NULL DEFAULT 0,
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_external_tracks_cache_source
+  ON external_tracks_cache (source_type, synced_at DESC);
 
 -- P0: Auth role, email verification & OTP challenges
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
