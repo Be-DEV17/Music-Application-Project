@@ -1,6 +1,13 @@
-# Tài liệu REST API — Dream Music (`/api/v1/*`)
+# Tài liệu REST & WebSocket API — Dream Music (`/api/v1/*`, `/ws/*`, `/metrics`)
 
-Toàn bộ API nội bộ được định nghĩa tại [`apps/server/lib/src/routes/api_router.dart`](../apps/server/lib/src/routes/api_router.dart) (tổng cộng **83 endpoints** chia thành **11 nhóm**) cùng **1 API bên thứ ba (`Jamendo API v3.0`)**.
+> **Đặc tả chuẩn OpenAPI 3.0.3:** xem **[docs/openapi.yaml](openapi.yaml)** • **Kiến trúc & ADRs:** xem **[docs/ARCHITECTURE.md](ARCHITECTURE.md)**
+
+Toàn bộ API nội bộ được định nghĩa tại [`apps/server/lib/src/routes/api_router.dart`](../apps/server/lib/src/routes/api_router.dart) — bao gồm các nhóm nâng cấp mới nhất:
+- **Observability & Runtime Config:** `GET /health`, `GET /metrics` (Prometheus 0.0.4), `GET /api/v1/config/public`
+- **Auth v2 (PBKDF2 + Rate Limit + Google OAuth 2.0 + OTP):** `POST /api/v1/auth/google`, `GET /api/v1/auth/google/start`, `GET /api/v1/auth/google/callback`, `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`, `POST /api/v1/auth/verify-email/request|confirm`
+- **Real-Time Listen Together WebSocket & Room CRUD:** `GET /ws/rooms/<roomId>?token=...`, `PATCH /api/v1/rooms/<roomId>`, `DELETE /api/v1/rooms/<roomId>`
+- **Adaptive Media Streaming:** `GET /api/v1/tracks/<id>/stream?quality=standard|high|lossless` (trả trực tiếp **AWS SigV4 Presigned URL** khi `STORAGE_DRIVER=s3` hoặc Byte-Range 206 với biến thể **FFmpeg `-14 LUFS`**)
+- **Feature Flags (Personalized Mode):** Các nhóm route `/api/v1/subscriptions/*` và `/api/v1/admin/*` được **ẩn mặc định** (`ENABLE_BILLING=false`, `ENABLE_ADMIN_DASHBOARD=false`) và vẫn giữ nguyên mã nguồn để bật lại bất cứ lúc nào qua `.env`.
 
 ---
 

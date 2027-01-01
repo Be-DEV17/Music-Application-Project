@@ -6,6 +6,7 @@ import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import 'dream_artwork.dart';
 import 'dream_smooth_background.dart';
+import 'synced_lyrics_view.dart';
 
 /// Opens the full-width Dream Music Full Player sheet (responsive 2-column
 /// layout on Desktop & vertical gesture layout on Mobile) displaying the user's
@@ -129,36 +130,95 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     final existingText = controller.currentLyrics
         .map((l) => '[${_fmtMs(l.timeMs)}] ${l.line}')
         .join('\n');
-    final textCtrl = TextEditingController(text: existingText);
     final saved = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Lời bài hát'),
-        content: TextField(
-          key: const Key('edit_lyrics_dialog_input'),
-          controller: textCtrl,
-          maxLines: 8,
-          decoration: const InputDecoration(
-            hintText: 'Dán lời .lrc ([00:12] Dòng 1) hoặc từng dòng thường...',
-            border: OutlineInputBorder(),
+      builder: (_) => EditLyricsDialog(initialText: existingText),
+    );
+    if (saved != null && saved.isNotEmpty) {
+      await controller.updateCurrentTrackLyrics(saved);
+    }
+  }
+
+  Future<void> _handleDownloadTrack(DreamTrack track) async {
+    if (controller.isDownloadingTrack(track.id)) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (track.isDownloaded) {
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('full_player_redownload_opt'),
+                leading: const Icon(Icons.download_rounded),
+                title: const Text('Tải lại tệp âm thanh về máy'),
+                onTap: () => Navigator.of(ctx).pop('download'),
+              ),
+              ListTile(
+                key: const Key('full_player_remove_download_opt'),
+                leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                title: const Text(
+                  'Gỡ khỏi Đã tải xuống',
+                  style: TextStyle(color: Colors.redAccent),
+                ),
+                onTap: () => Navigator.of(ctx).pop('remove'),
+              ),
+            ],
           ),
         ),
+      );
+      if (choice == 'remove') {
+        try {
+          await controller.removeOfflineTrack(track.id);
+          await controller.toggleTrackDownload(track);
+          messenger?.showSnackBar(
+            SnackBar(content: Text('Đã gỡ "${track.title}" khỏi danh sách tải xuống.')),
+          );
+        } catch (e) {
+          messenger?.showSnackBar(
+            SnackBar(content: Text('Không thể gỡ tải xuống: $e')),
+          );
+        }
+        return;
+      }
+      if (choice != 'download') return;
+    }
+
+    try {
+      final saved = await controller.downloadTrackToDevice(track);
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Đã tải xuống: $saved')),
+      );
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Không thể tải bài hát: $e')),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteLyrics() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa lời bài hát?'),
+        content: const Text('Bạn có chắc muốn xóa lời bài hát đang lưu cho bài này không?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Hủy'),
           ),
           FilledButton(
-            key: const Key('save_lyrics_dialog_btn'),
-            onPressed: () => Navigator.of(ctx).pop(textCtrl.text.trim()),
-            child: const Text('Lưu lời'),
+            key: const Key('confirm_delete_lyrics_btn'),
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Xóa lời'),
           ),
         ],
       ),
     );
-    textCtrl.dispose();
-    if (saved != null && saved.isNotEmpty) {
-      await controller.updateCurrentTrackLyrics(saved);
+    if (ok == true) {
+      await controller.deleteCurrentTrackLyrics();
     }
   }
 
@@ -699,27 +759,33 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                                     ),
                                   ),
                                   IconButton(
-                                    tooltip: track.isDownloaded
-                                        ? 'Đã tải về'
-                                        : 'Tải bài hát',
-                                    onPressed: () async {
-                                      if (track.isDownloaded) {
-                                        await controller
-                                            .toggleDownloadCurrentTrack();
-                                      } else {
-                                        await controller
-                                            .downloadTrackToDevice(track);
-                                      }
-                                    },
-                                    icon: Icon(
-                                      track.isDownloaded
-                                          ? Icons.download_done_rounded
-                                          : Icons.download_rounded,
-                                      color: track.isDownloaded
-                                          ? DreamColors.orchid
-                                          : Colors.white70,
-                                      size: 22,
-                                    ),
+                                    key: const Key('full_player_download_btn'),
+                                    tooltip: controller.isDownloadingTrack(track.id)
+                                        ? 'Đang tải xuống...'
+                                        : (track.isDownloaded
+                                            ? 'Đã tải về (bấm để tải lại hoặc gỡ)'
+                                            : 'Tải bài hát về máy'),
+                                    onPressed: controller.isDownloadingTrack(track.id)
+                                        ? null
+                                        : () => _handleDownloadTrack(track),
+                                    icon: controller.isDownloadingTrack(track.id)
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: DreamColors.orchid,
+                                            ),
+                                          )
+                                        : Icon(
+                                            track.isDownloaded
+                                                ? Icons.download_done_rounded
+                                                : Icons.download_rounded,
+                                            color: track.isDownloaded
+                                                ? DreamColors.orchid
+                                                : Colors.white70,
+                                            size: 22,
+                                          ),
                                   ),
                                   if (isWide) ...[
                                     const SizedBox(width: 4),
@@ -912,7 +978,6 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
   }
 
   Widget _buildDesktopLyricsCard(DreamTrack track) {
-    final lines = controller.currentLyrics;
     final wp = DreamWallpaperScope.maybeOf(context);
     final glassAlpha = (wp != null && wp.isWallpaperActive)
         ? (wp.glassOpacity + 0.08).clamp(0.14, 0.72)
@@ -929,133 +994,61 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
         border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
       ),
       child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.lyrics_outlined,
+              const Icon(
+                Icons.lyrics_outlined,
+                color: Colors.white70,
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'LỜI BÀI HÁT ĐỒNG BỘ',
+                  style: TextStyle(
                     color: Colors.white70,
-                    size: 16,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
                   ),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'LỜI BÀI HÁT ĐỒNG BỘ',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
-                      ),
+                ),
+              ),
+              if (controller.isConnected)
+                TextButton.icon(
+                  key: const Key('edit_lyrics_btn'),
+                  onPressed: _openEditLyricsDialog,
+                  style: TextButton.styleFrom(
+                    foregroundColor: DreamColors.orchid,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
                     ),
                   ),
-                  if (track.isOwner)
-                    TextButton.icon(
-                      key: const Key('edit_lyrics_btn'),
-                      onPressed: _openEditLyricsDialog,
-                      style: TextButton.styleFrom(
-                        foregroundColor: DreamColors.orchid,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                      ),
-                      icon: const Icon(Icons.edit_note_rounded, size: 17),
-                      label: const Text(
-                        'Sửa lời',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                  icon: const Icon(Icons.edit_note_rounded, size: 17),
+                  label: const Text(
+                    'Sửa / .lrc',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: lines.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.music_note_rounded,
-                              color: Colors.white30,
-                              size: 40,
-                            ),
-                            const SizedBox(height: 10),
-                            const Text(
-                              'Bài hát này chưa có lời đồng bộ.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 15,
-                              ),
-                            ),
-                            if (track.isOwner) ...[
-                              const SizedBox(height: 14),
-                              FilledButton.icon(
-                                onPressed: _openEditLyricsDialog,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Colors.white,
-                                  foregroundColor: DreamColors.violetDeep,
-                                  shape: const StadiumBorder(),
-                                ),
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: const Text(
-                                  'Thêm lời bài hát',
-                                  style: TextStyle(fontWeight: FontWeight.w800),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      )
-                    : ValueListenableBuilder<int>(
-                        valueListenable: controller.positionMsNotifier,
-                        builder: (context, posMs, _) {
-                          final activeIdx = _activeLyricIndex(lines, posMs);
-                          return ListView.separated(
-                            itemCount: lines.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 14),
-                            itemBuilder: (_, idx) {
-                              final line = lines[idx];
-                              final isActive = idx == activeIdx;
-                              return InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () => controller.seekTo(line.timeMs),
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 4),
-                                  child: Text(
-                                    line.line,
-                                    style: TextStyle(
-                                      fontSize: isActive ? 22 : 16,
-                                      height: 1.38,
-                                      fontWeight: isActive
-                                          ? FontWeight.w900
-                                          : FontWeight.w500,
-                                      color: isActive
-                                          ? Colors.white
-                                          : Colors.white.withValues(
-                                              alpha: idx < activeIdx
-                                                  ? 0.42
-                                                  : 0.65,
-                                            ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-              ),
+                  ),
+                ),
             ],
           ),
-        );
+          const SizedBox(height: 12),
+          Expanded(
+            child: SyncedLyricsView(
+              controller: controller,
+              compact: false,
+              onEditLyrics: controller.isConnected ? _openEditLyricsDialog : null,
+              onDeleteLyrics: controller.isConnected ? _confirmDeleteLyrics : null,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildArtworkPlayerView(DreamTrack track, int durationMs) {
@@ -1188,7 +1181,6 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
   }
 
   Widget _buildExpandedLyricsView(DreamTrack track) {
-    final lines = controller.currentLyrics;
     return Container(
       key: const Key('expanded_lyrics_view'),
       width: double.infinity,
@@ -1236,10 +1228,10 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                   ],
                 ),
               ),
-              if (track.isOwner)
+              if (controller.isConnected)
                 IconButton(
                   key: const Key('edit_lyrics_btn'),
-                  tooltip: 'Thêm / sửa lời bài hát',
+                  tooltip: 'Thêm / sửa lời bài hát (.lrc)',
                   onPressed: _openEditLyricsDialog,
                   icon: const Icon(
                     Icons.edit_note_rounded,
@@ -1248,77 +1240,14 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                 ),
             ],
           ),
-          const Divider(color: Colors.white12, height: 22),
+          const Divider(color: Colors.white12, height: 20),
           Expanded(
-            child: lines.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.music_note_rounded,
-                          color: Colors.white30,
-                          size: 42,
-                        ),
-                        const SizedBox(height: 10),
-                        const Text(
-                          'Bài hát này chưa có lời đồng bộ.',
-                          style: TextStyle(color: Colors.white70, fontSize: 15),
-                        ),
-                        if (track.isOwner) ...[
-                          const SizedBox(height: 14),
-                          FilledButton.icon(
-                            onPressed: _openEditLyricsDialog,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: DreamColors.violetDeep,
-                            ),
-                            icon: const Icon(Icons.add_rounded),
-                            label: const Text(
-                              'Thêm lời bài hát ngay',
-                              style: TextStyle(fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  )
-                : ValueListenableBuilder<int>(
-                    valueListenable: controller.positionMsNotifier,
-                    builder: (context, posMs, _) {
-                      final activeIdx = _activeLyricIndex(lines, posMs);
-                      return ListView.separated(
-                        itemCount: lines.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 14),
-                        itemBuilder: (_, idx) {
-                          final line = lines[idx];
-                          final isActive = idx == activeIdx;
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () => controller.seekTo(line.timeMs),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Text(
-                                line.line,
-                                style: TextStyle(
-                                  fontSize: isActive ? 22 : 17,
-                                  height: 1.35,
-                                  fontWeight: isActive
-                                      ? FontWeight.w900
-                                      : FontWeight.w600,
-                                  color: isActive
-                                      ? DreamColors.orchid
-                                      : Colors.white.withValues(
-                                          alpha: idx < activeIdx ? 0.38 : 0.65,
-                                        ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
+            child: SyncedLyricsView(
+              controller: controller,
+              compact: false,
+              onEditLyrics: controller.isConnected ? _openEditLyricsDialog : null,
+              onDeleteLyrics: controller.isConnected ? _confirmDeleteLyrics : null,
+            ),
           ),
           const SizedBox(height: 10),
           Row(

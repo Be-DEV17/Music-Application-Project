@@ -281,6 +281,11 @@ ThemeData buildDreamTheme({
   final base = useDarkBase
       ? ThemeData.dark(useMaterial3: true)
       : ThemeData.light(useMaterial3: true);
+  final themedText = base.textTheme.apply(
+    fontFamily: 'Lexend',
+    bodyColor: p.ink,
+    displayColor: p.ink,
+  );
   return base.copyWith(
     scaffoldBackgroundColor: p.background,
     extensions: [p],
@@ -306,32 +311,43 @@ ThemeData buildDreamTheme({
       foregroundColor: p.ink,
       elevation: 0,
       scrolledUnderElevation: 0,
+      titleTextStyle: TextStyle(
+        fontFamily: 'Lexend',
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+        color: p.ink,
+      ),
     ),
     cardColor: p.surface,
     dividerColor: p.border,
-    textTheme: TextTheme(
+    textTheme: themedText.copyWith(
       headlineLarge: TextStyle(
+        fontFamily: 'Lexend',
         fontSize: 30,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.8,
         color: p.ink,
       ),
       titleLarge: TextStyle(
+        fontFamily: 'Lexend',
         fontSize: 20,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.4,
         color: p.ink,
       ),
       titleMedium: TextStyle(
+        fontFamily: 'Lexend',
         fontSize: 16,
         fontWeight: FontWeight.w700,
         color: p.ink,
       ),
       bodyMedium: TextStyle(
+        fontFamily: 'Lexend',
         fontSize: 14,
         color: p.ink,
       ),
       bodySmall: TextStyle(
+        fontFamily: 'Lexend',
         fontSize: 12,
         color: p.muted,
       ),

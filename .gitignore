@@ -13,3 +13,4 @@ dist/*.apk
 *.log
 coverage/
 apps/*.sql
+apps/server/storage/

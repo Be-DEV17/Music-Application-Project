@@ -16,6 +16,7 @@ import 'widgets/dream_artwork.dart';
 import 'widgets/dream_smooth_background.dart';
 import 'widgets/full_player_sheet.dart';
 import 'widgets/mini_player_bar.dart';
+import 'widgets/synced_lyrics_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1178,42 +1179,11 @@ class _DesktopNowPlayingPanelState extends State<_DesktopNowPlayingPanel> {
                             ),
                             const SizedBox(height: 8),
                             Expanded(
-                              child: controller.currentLyrics.isEmpty
-                                  ? Center(
-                                      child: TextButton(
-                                        onPressed: () =>
-                                            _openFullPlayer(context),
-                                        child: const Text(
-                                          'Chưa có lời bài hát.\nBấm "Mở rộng" để xem hoặc thêm lời.',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.white70,
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                  : ListView.builder(
-                                      itemCount:
-                                          controller.currentLyrics.length,
-                                      itemBuilder: (_, idx) {
-                                        final line =
-                                            controller.currentLyrics[idx];
-                                        return Padding(
-                                          padding:
-                                              const EdgeInsets.only(bottom: 6),
-                                          child: Text(
-                                            line.line,
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              height: 1.4,
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.88),
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
+                              child: SyncedLyricsView(
+                                controller: controller,
+                                compact: true,
+                                onEditLyrics: () => _openFullPlayer(context),
+                              ),
                             ),
                           ],
                         ),

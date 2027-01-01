@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../services/dream_voice_search.dart';
 import '../state/dream_app_controller.dart';
 import '../theme/dream_theme.dart';
 import '../widgets/dream_artwork.dart';
@@ -40,6 +41,33 @@ class _SearchScreenState extends State<SearchScreen> {
   void dispose() {
     _textController.dispose();
     super.dispose();
+  }
+
+  bool _isVoiceListening = false;
+
+  Future<void> _handleVoiceSearchTap() async {
+    if (isNativeWebSpeechSupported) {
+      if (_isVoiceListening) return;
+      setState(() => _isVoiceListening = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 2),
+          content: Text('Đang nghe giọng nói (Tiếng Việt)... Hãy đọc tên bài hát hoặc ca sĩ'),
+        ),
+      );
+      try {
+        final transcript = await captureVoiceSearchTranscript(lang: 'vi-VN');
+        if (!mounted) return;
+        if (transcript != null && transcript.isNotEmpty) {
+          _textController.text = transcript;
+          widget.controller.updateSearch(transcript);
+          return;
+        }
+      } finally {
+        if (mounted) setState(() => _isVoiceListening = false);
+      }
+    }
+    await _openRecognizeDialog();
   }
 
   Future<void> _openRecognizeDialog() async {
@@ -159,28 +187,72 @@ class _SearchScreenState extends State<SearchScreen> {
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      gradient: DreamColors.violetAccentGradient,
+                      gradient: _isVoiceListening
+                          ? const LinearGradient(colors: [Colors.redAccent, Colors.pinkAccent])
+                          : DreamColors.violetAccentGradient,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: IconButton(
+                      key: const Key('search_voice_btn'),
                       padding: EdgeInsets.zero,
-                      tooltip: 'Nhận diện giai điệu',
-                      icon: const Icon(
-                        Icons.mic_none_rounded,
+                      tooltip: 'Tìm bằng giọng nói / Nhận diện giai điệu',
+                      icon: Icon(
+                        _isVoiceListening ? Icons.hearing_rounded : Icons.mic_none_rounded,
                         color: Colors.white,
                         size: 19,
                       ),
-                      onPressed: _openRecognizeDialog,
+                      onPressed: _handleVoiceSearchTap,
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             if (hasQuery) ...[
-              Text(
-                'Kết quả tìm kiếm',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink),
+              if (c.isSearching)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      minHeight: 2.5,
+                      backgroundColor: p.border,
+                      valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+                    ),
+                  ),
+                ),
+              Builder(
+                builder: (_) {
+                  final totalFound = c.searchTracks.length +
+                      c.chartSearchTracks.length +
+                      c.audiusSearchTracks.length +
+                      c.spotifySearchTracks.length +
+                      c.globalSearchTracks.length +
+                      c.searchPlaylists.length;
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Kết quả tìm kiếm',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: p.ink,
+                        ),
+                      ),
+                      Text(
+                        totalFound > 0
+                            ? '$totalFound kết quả${c.isSearching ? ' • Đang cập nhật...' : ''}'
+                            : (c.isSearching ? 'Đang tìm...' : '0 kết quả'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: p.muted,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 10),
               if (c.searchTracks.isEmpty &&
@@ -191,14 +263,29 @@ class _SearchScreenState extends State<SearchScreen> {
                   c.globalSearchTracks.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Text('Không tìm thấy kết quả phù hợp.', style: TextStyle(color: p.muted)),
+                  child: Text(
+                    c.isSearching
+                        ? 'Đang tìm bài hát chứa "${c.searchQuery.trim()}"...'
+                        : 'Không tìm thấy kết quả phù hợp.',
+                    style: TextStyle(color: p.muted),
+                  ),
                 ),
               ...c.searchTracks.map(
                 (t) => ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: DreamArtwork(seed: t.id, imageUrl: t.coverUrl, width: 48, height: 48, borderRadius: 10),
-                  title: Text(t.title, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
-                  subtitle: Text('${t.artistName} • Bài hát của bạn', style: TextStyle(color: p.muted)),
+                  title: _HighlightedMatchText(
+                    text: t.title,
+                    query: c.searchQuery,
+                    baseStyle: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
+                    highlightColor: p.accent,
+                  ),
+                  subtitle: _HighlightedMatchText(
+                    text: '${t.artistName} • Bài hát của bạn',
+                    query: c.searchQuery,
+                    baseStyle: TextStyle(color: p.muted, fontSize: 13),
+                    highlightColor: p.accent,
+                  ),
                   onTap: () => playOrOpenTrack(context, c, t),
                 ),
               ),
@@ -234,17 +321,17 @@ class _SearchScreenState extends State<SearchScreen> {
                       height: 48,
                       borderRadius: 10,
                     ),
-                    title: Text(
-                      t.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
+                    title: _HighlightedMatchText(
+                      text: t.title,
+                      query: c.searchQuery,
+                      baseStyle: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
+                      highlightColor: p.accent,
                     ),
-                    subtitle: Text(
-                      '${t.artistName} • ${t.sourceType == 'itunes' ? 'iTunes 30s' : 'Deezer 30s'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.muted),
+                    subtitle: _HighlightedMatchText(
+                      text: '${t.artistName} • ${t.sourceType == 'itunes' ? 'iTunes 30s' : 'Deezer 30s'}',
+                      query: c.searchQuery,
+                      baseStyle: TextStyle(color: p.muted, fontSize: 13),
+                      highlightColor: p.accent,
                     ),
                     trailing: Icon(
                       Icons.play_circle_fill_rounded,
@@ -296,17 +383,17 @@ class _SearchScreenState extends State<SearchScreen> {
                       height: 48,
                       borderRadius: 10,
                     ),
-                    title: Text(
-                      t.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
+                    title: _HighlightedMatchText(
+                      text: t.title,
+                      query: c.searchQuery,
+                      baseStyle: TextStyle(fontWeight: FontWeight.w700, color: p.ink),
+                      highlightColor: const Color(0xFFCC0FE0),
                     ),
-                    subtitle: Text(
-                      '${t.artistName} • Full Track Audius',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.muted),
+                    subtitle: _HighlightedMatchText(
+                      text: '${t.artistName} • Full Track Audius',
+                      query: c.searchQuery,
+                      baseStyle: TextStyle(color: p.muted, fontSize: 13),
+                      highlightColor: const Color(0xFFCC0FE0),
                     ),
                     trailing: const Icon(
                       Icons.play_circle_fill_rounded,
@@ -707,6 +794,67 @@ class _SearchScreenState extends State<SearchScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Highlights the exact matching characters in real time as the user types,
+/// including Vietnamese accent-insensitive matches (e.g. typing "dung" highlights "Đừng").
+class _HighlightedMatchText extends StatelessWidget {
+  const _HighlightedMatchText({
+    required this.text,
+    required this.query,
+    required this.baseStyle,
+    required this.highlightColor,
+  });
+
+  final String text;
+  final String query;
+  final TextStyle baseStyle;
+  final Color highlightColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final cleanQuery = DreamAppController.foldVietnamese(query.trim());
+    if (cleanQuery.isEmpty) {
+      return Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
+      );
+    }
+
+    final foldedText = DreamAppController.foldVietnamese(text);
+    final matchIdx = foldedText.indexOf(cleanQuery);
+    if (matchIdx < 0 || matchIdx + cleanQuery.length > text.length) {
+      return Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
+      );
+    }
+
+    final endIdx = matchIdx + cleanQuery.length;
+    return Text.rich(
+      TextSpan(
+        style: baseStyle,
+        children: [
+          if (matchIdx > 0) TextSpan(text: text.substring(0, matchIdx)),
+          TextSpan(
+            text: text.substring(matchIdx, endIdx),
+            style: baseStyle.copyWith(
+              color: highlightColor,
+              fontWeight: FontWeight.w900,
+              backgroundColor: highlightColor.withValues(alpha: 0.14),
+            ),
+          ),
+          if (endIdx < text.length) TextSpan(text: text.substring(endIdx)),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }

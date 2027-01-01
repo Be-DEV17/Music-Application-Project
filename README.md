@@ -2,10 +2,17 @@
 
 Dự án **Dream Music** (*"Âm nhạc cho mọi cảm xúc."*) là ứng dụng nghe nhạc đa nền tảng (**Web PWA · Windows Desktop App · Android APK**) chạy trên kiến trúc **HTTPS Single-Origin (Caddy 2 Reverse Proxy)** + **Dart REST API (`/api/v1/*`)** + **PostgreSQL 16**.
 
-- **Client (`apps/mobile`):** Flutter (Android, Web PWA, Desktop App tự động cập nhật) — giao diện **Dream Violet Silk** + **Personalization Studio** (ảnh nền tĩnh & video 1080p 60fps lưu riêng theo từng tài khoản, thẻ kính tùy chỉnh **10%–85%**, đồng bộ PostgreSQL đa thiết bị), thanh điều hướng 4 mục (`Khám phá`, `Tìm kiếm`, `Thư viện`, `Cá nhân`), **Nghe nhạc chung (Listen Together)**, **Full Player 2 cột** kèm thanh tua nhạc & Lyrics đồng bộ `.lrc`, **Dream Wrapped**.
-- **Backend (`apps/server`):** Dart HTTP/HTTPS Server (`shelf` + `shelf_router` + `postgres` + JWT HMAC-SHA256 + `206 Partial Content` Range streaming + tách ID3/Cover MP3 + Discover Scoring v2 + tích hợp **Audius Full-Track**, **Deezer/iTunes V-Pop/US-UK/K-Pop**, **Jamendo CC**, **Spotify Web API** đồng bộ bảng `external_tracks_cache` PostgreSQL + phát hành APK OTA).
-- **Database (`db/migrations`):** PostgreSQL 16 (`001_init.sql`, `002_seed.sql`, `003_discover_production.sql` + tự động migrate các bảng `user_wallpapers`, `user_wallpaper_settings`, `external_tracks_cache` khi server khởi động).
-- **Tài liệu API đầy đủ:** **[docs/API.md](docs/API.md)**
+- **Client (`apps/mobile`):** Flutter (Android, Web PWA, Windows Desktop App tự động cập nhật) — giao diện **Dream Violet Silk** thuần **cá nhân hóa 100%** (ảnh nền tĩnh & video 1080p 60fps lưu riêng theo từng tài khoản, thẻ kính tùy chỉnh **10%–85%**, đồng bộ PostgreSQL đa thiết bị), **Tìm kiếm tức thì 0ms** không dấu + **Web Speech Voice Search**, **Offline Audio Vault** phát không cần mạng, **Nghe nhạc chung WebSocket** (< 150ms + Clock-Drift Compensation + Full Room CRUD), **Full Player 2 cột** kèm thanh tua nhạc & Lyrics đồng bộ `.lrc`, **Dream Wrapped**.
+- **Backend (`apps/server`):** Dart HTTP/HTTPS & WebSocket Server (`shelf` + `shelf_router` + `shelf_web_socket` + `postgres`):
+  - **Security & Auth:** **PBKDF2-HMAC-SHA256** (60k iterations + random salt + transparent legacy re-hash), rotating JWT sessions, Sliding-Window **Rate Limiter (`429`)**, **Google Email OAuth 2.0** (Authorization Code + ID Token), Email OTP reset/verify.
+  - **Real-Time & Search:** WebSocket Room Hub (`/ws/rooms/:id`) + **PostgreSQL 16 `unaccent` + `pg_trgm` GIN Index** + real PostgreSQL CI integration tests.
+  - **Cloud Media Pipeline:** Dual Storage Adapter **`STORAGE_DRIVER=local|s3`** (tự ký **AWS SigV4** + Presigned GET URLs cho Cloudflare R2 / AWS S3 / MinIO) + **FFmpeg Async Worker** (`-14 LUFS` loudness normalization + `128kbps AAC` & `320kbps MP3` adaptive streaming).
+  - **Observability & Ops:** **Prometheus `GET /metrics`** (HTTP counters, latency histograms, active WebSockets, transcode jobs), structured JSON logs (`X-Request-Id`), optional **Sentry** hook, Automated PostgreSQL Backup (`scripts/backup-postgres.ps1`, `infra/backup/backup.sh`).
+  - **Feature Flags (Personalized Mode):** Billing & Admin Dashboard được giữ nguyên mã nguồn nhưng **ẩn mặc định** (`ENABLE_BILLING=false`, `ENABLE_ADMIN_DASHBOARD=false`) để mở khóa toàn bộ tính năng miễn phí (upload 100 MB, Offline không giới hạn, Lossless).
+- **Database (`db/migrations`):** PostgreSQL 16 (`001_init.sql` → `004_production_fts_and_p0_p1.sql` kèm `schema_migrations`, `unaccent`, `pg_trgm` GIN indexes).
+- **Kiến trúc & ADRs (Backend Dev):** **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
+- **Đặc tả OpenAPI 3.0.3:** **[docs/openapi.yaml](docs/openapi.yaml)**
+- **Tài liệu REST API đầy đủ:** **[docs/API.md](docs/API.md)**
 - **Nhật ký tính năng theo ngày:** **[docs/CHANGELOG_BY_DATE.md](docs/CHANGELOG_BY_DATE.md)**
 
 > **Tài khoản demo có sẵn:** `minhanh@dreammusic.app` / `dream2026`
@@ -67,6 +74,16 @@ Khi khởi tạo container `dream_postgres` lần đầu, Docker tự động mo
 1. `db/migrations/001_init.sql` (schema chính)
 2. `db/migrations/002_seed.sql` (dữ liệu thể loại & tài khoản demo)
 3. `db/migrations/003_discover_production.sql` (bảng lịch sử phát, đề xuất & scoring)
+4. `db/migrations/004_production_fts_and_p0_p1.sql` (`schema_migrations`, `unaccent` + `pg_trgm` GIN indexes, OTP, Google OAuth & Room controls)
+
+### Backup PostgreSQL tự động (giữ 14 ngày + tùy chọn đẩy R2/S3)
+
+```powershell
+# Windows (Docker container dream_postgres):
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-postgres.ps1
+# Linux / Cron:
+sh ./infra/backup/backup.sh
+```
 
 Khi `dream_api_server` kết nối PostgreSQL, server tự động tạo thêm các bảng mở rộng (`user_wallpapers`, `user_wallpaper_settings`, `external_tracks_cache`, `listening_rooms`, `payment_orders`...).
 

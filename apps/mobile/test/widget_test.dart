@@ -4,13 +4,22 @@ import 'dart:typed_data';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:dream_music/main.dart';
 import 'package:dream_music/models/dream_models.dart';
+import 'package:dream_music/screens/admin_panel_screen.dart';
+import 'package:dream_music/screens/auth_screen.dart';
+import 'package:dream_music/screens/library_screen.dart';
+import 'package:dream_music/screens/listen_together_screen.dart';
+import 'package:dream_music/screens/plus_payment_screen.dart';
+import 'package:dream_music/screens/profile_screen.dart';
 import 'package:dream_music/screens/search_screen.dart';
 import 'package:dream_music/services/dream_api_client.dart';
 import 'package:dream_music/services/dream_audio_player.dart';
+import 'package:dream_music/services/dream_offline_vault.dart';
 import 'package:dream_music/services/dream_session_storage.dart';
 import 'package:dream_music/state/dream_app_controller.dart';
 import 'package:dream_music/theme/dream_theme.dart';
+import 'package:dream_music/widgets/full_player_sheet.dart';
 import 'package:dream_music/widgets/profile_wallpaper_card.dart';
+import 'package:dream_music/widgets/spotify_embed_sheet.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -89,6 +98,17 @@ http.Client _buildMockHttpClient({bool failExpiredJwt = false}) {
 
   return MockClient((request) async {
     final path = request.url.path;
+    if (path == '/api/v1/config/public') {
+      return ok({
+        'appEnv': 'development',
+        'demoLoginEnabled': true,
+        'googleAuthEnabled': false,
+        'googleOAuthRedirectEnabled': false,
+        'billingEnabled': true,
+        'adminDashboardEnabled': false,
+        'mockPaymentEnabled': true,
+      });
+    }
     if (path == '/api/v1/auth/login') {
       return ok({'accessToken': 'mock_jwt', 'refreshToken': 'mock_rf', 'user': userJson()});
     }
@@ -919,6 +939,7 @@ void main() {
     await tester.tap(find.text('Tìm kiếm').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('search_input_field')), 'bài hát');
+    await tester.pump(const Duration(milliseconds: 220));
     await tester.pumpAndSettle();
     expect(find.text('Kết quả tìm kiếm'), findsOneWidget);
     expect(find.byKey(const Key('chart_search_dz_2830386932')), findsOneWidget);
@@ -941,6 +962,8 @@ void main() {
     await tester.tap(find.byKey(const Key('create_playlist_confirm')));
     await tester.pumpAndSettle();
 
+    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -320));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('playlist_row_pl_custom_1')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('playlist_add_track_btn')));
@@ -1713,6 +1736,1188 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('full_player_drag_surface')), findsNothing);
   });
+
+  testWidgets('Incremental live search shows matching songs immediately on each keystroke (Vietnamese accent-insensitive)', (tester) async {
+    final api = DreamApiClient(
+      baseUrl: 'http://localhost:8080',
+      httpClient: _buildMockHttpClient(),
+    );
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(DreamMusicApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('auth_demo_login_btn')));
+    await tester.tap(find.byKey(const Key('auth_demo_login_btn')));
+    await tester.pumpAndSettle();
+
+    // Go to Search tab
+    await tester.tap(find.text('Tìm kiếm').last);
+    await tester.pumpAndSettle();
+
+    // 1. Type partial accentless Vietnamese prefix "du" -> matches "Đừng Làm Trái Tim Anh Đau" IMMEDIATELY (0ms, before 180ms debounce!)
+    await tester.enterText(find.byKey(const Key('search_input_field')), 'du');
+    await tester.pump();
+    expect(find.text('Kết quả tìm kiếm'), findsOneWidget);
+    expect(find.byKey(const Key('chart_search_dz_2830386932')), findsOneWidget);
+    expect(controller.chartSearchTracks.any((t) => t.id == 'dz_2830386932'), isTrue);
+
+    // 2. Continue typing "tr" -> immediately matches Audius "Trap Jumpin" at 0ms
+    await tester.enterText(find.byKey(const Key('search_input_field')), 'tr');
+    await tester.pump();
+    expect(find.byKey(const Key('audius_search_aud_ZOWv4G4')), findsOneWidget);
+    expect(controller.audiusSearchTracks.any((t) => t.id == 'aud_ZOWv4G4'), isTrue);
+
+    // 3. Let 180ms debounced backend search complete and merge remote results cleanly
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pumpAndSettle();
+    expect(controller.isSearching, isFalse);
+    expect(find.byKey(const Key('audius_search_aud_ZOWv4G4')), findsOneWidget);
+
+    // 4. Clearing search cancels pending timers and restores initial Search view
+    await tester.enterText(find.byKey(const Key('search_input_field')), '');
+    await tester.pumpAndSettle();
+    expect(controller.searchQuery, isEmpty);
+    expect(find.text('Tìm kiếm gần đây'), findsOneWidget);
+  });
+
+  testWidgets('P0 Production Auth (hide demo, show Google, Forgot Password OTP), MoMo Proof & Admin QR CRUD', (tester) async {
+    var forgotCalled = false;
+    var resetCalled = false;
+    var approvedOrderId = '';
+    var hasCustomQr = true;
+    var walletName = 'KIET MOMO';
+    var orderStatus = 'pending';
+
+    final p0Mock = MockClient((req) async {
+      final path = req.url.path;
+      Map<String, dynamic> wrap(dynamic data) => {'success': true, 'data': data, 'error': null};
+      http.Response jsonOk(dynamic data, {int code = 200}) => http.Response(
+            jsonEncode(wrap(data)),
+            code,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+
+      if (path == '/api/v1/config/public') {
+        return jsonOk({
+          'appEnv': 'production',
+          'demoLoginEnabled': false,
+          'googleAuthEnabled': true,
+          'googleClientId': 'prod-google-id',
+          'momoMode': 'personal_qr',
+          'mockPaymentEnabled': false,
+        });
+      }
+      if (path == '/api/v1/auth/forgot-password') {
+        forgotCalled = true;
+        return jsonOk({'sent': true, 'message': 'OTP 6 số đã được gửi.'});
+      }
+      if (path == '/api/v1/auth/reset-password') {
+        resetCalled = true;
+        return jsonOk({'passwordReset': true, 'message': 'Đã đặt lại mật khẩu.'});
+      }
+      if (path == '/api/v1/subscriptions/plans') {
+        return jsonOk({
+          'items': [
+            {
+              'code': 'dream_plus_monthly',
+              'name': 'Dream.plus Tháng',
+              'priceVnd': 59000,
+              'interval': 'month',
+              'badge': 'Phổ biến',
+              'features': ['Không quảng cáo'],
+            },
+          ],
+        });
+      }
+      if (path == '/api/v1/subscriptions/momo-config') {
+        return jsonOk({
+          'mode': 'personal_qr',
+          'walletName': walletName,
+          'walletPhone': '0912345678',
+          'instructions': 'Quét QR MoMo',
+          'hasCustomQrImage': hasCustomQr,
+          'hasQrImage': false,
+          'qrImageUrl': '',
+        });
+      }
+      if (path == '/api/v1/subscriptions/orders') {
+        return jsonOk({'items': []});
+      }
+      if (path == '/api/v1/subscriptions/qr-orders' && req.method == 'POST') {
+        orderStatus = 'pending';
+        return jsonOk({
+          'id': 'ord_momo_1',
+          'planCode': 'dream_plus_monthly',
+          'planName': 'Dream.plus Tháng',
+          'amountVnd': 59000,
+          'paymentMethod': 'momo_qr',
+          'qrPayload': '2|99|0912345678|DREAM',
+          'bankName': 'Ví MoMo',
+          'accountNumber': '0912345678',
+          'accountName': walletName,
+          'transferContent': 'DREAM ORDMOMO1',
+          'status': orderStatus,
+          'expiresAt': DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+        }, code: 201);
+      }
+      if (path == '/api/v1/subscriptions/qr-orders/ord_momo_1/submit-proof') {
+        orderStatus = 'awaiting_review';
+        return jsonOk({
+          'id': 'ord_momo_1',
+          'planCode': 'dream_plus_monthly',
+          'planName': 'Dream.plus Tháng',
+          'amountVnd': 59000,
+          'paymentMethod': 'momo_qr',
+          'qrPayload': '2|99|0912345678|DREAM',
+          'bankName': 'Ví MoMo',
+          'accountNumber': '0912345678',
+          'accountName': walletName,
+          'transferContent': 'DREAM ORDMOMO1',
+          'status': orderStatus,
+          'proofReference': 'TX889900',
+          'expiresAt': DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+        });
+      }
+      if (path == '/api/v1/admin/dashboard') {
+        return jsonOk({
+          'totalTracks': 12,
+          'uploadedTracksCount': 4,
+          'publicUploadedTracksCount': 3,
+          'privateUploadedTracksCount': 1,
+          'externalTracksCount': 8,
+          'tracksBySource': {'upload': 4, 'audius': 5, 'deezer': 3},
+          'tracksByGenre': {'v-pop': 7, 'indie-viet': 5},
+          'totalUsers': 15,
+          'plusUsers': 3,
+          'verifiedUsers': 10,
+          'adminUsers': 1,
+          'totalPlaylists': 9,
+          'activeRoomsCount': 2,
+          'activeWsConnections': 4,
+          'pendingPaymentOrdersCount': 1,
+          'paidOrdersCount': 3,
+          'totalRevenueVnd': 177000,
+          'totalReportsCount': 0,
+          'totalAudioBytes': 12582912,
+          'totalWallpaperBytes': 3145728,
+          'totalPlays': 420,
+          'totalDownloads': 55,
+          'recentUploadedTracks': [],
+        });
+      }
+      if (path == '/api/v1/admin/payment-orders') {
+        return jsonOk({
+          'items': [
+            {
+              'id': 'ord_momo_1',
+              'planCode': 'dream_plus_monthly',
+              'planName': 'Dream.plus Tháng',
+              'amountVnd': 59000,
+              'paymentMethod': 'momo_qr',
+              'qrPayload': '2|99|0912345678|DREAM',
+              'bankName': 'Ví MoMo',
+              'accountNumber': '0912345678',
+              'accountName': walletName,
+              'transferContent': 'DREAM ORDMOMO1',
+              'status': orderStatus,
+              'proofReference': 'TX889900',
+              'userEmail': 'buyer@dreammusic.app',
+              'userDisplayName': 'Buyer',
+              'expiresAt': DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+            },
+          ],
+        });
+      }
+      if (path == '/api/v1/admin/payment-orders/ord_momo_1/approve') {
+        approvedOrderId = 'ord_momo_1';
+        orderStatus = 'paid';
+        return jsonOk({
+          'order': {
+            'id': 'ord_momo_1',
+            'planCode': 'dream_plus_monthly',
+            'planName': 'Dream.plus Tháng',
+            'amountVnd': 59000,
+            'paymentMethod': 'momo_qr',
+            'qrPayload': '',
+            'bankName': 'Ví MoMo',
+            'accountNumber': '0912345678',
+            'accountName': walletName,
+            'transferContent': 'DREAM ORDMOMO1',
+            'status': 'paid',
+            'expiresAt': DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String(),
+          },
+        });
+      }
+      if (path == '/api/v1/users/me') {
+        return jsonOk({
+          'id': 'usr_admin',
+          'email': 'admin@dreammusic.app',
+          'handle': 'admin',
+          'displayName': 'Admin',
+          'avatarUrl': '',
+          'role': 'admin',
+          'isAdmin': true,
+          'stats': {'playlistCount': 0, 'likedTrackCount': 0, 'followingCount': 0},
+          'subscription': {'tier': 'plus'},
+          'settings': {'audioQuality': 'auto', 'sleepTimerMinutes': 0},
+        });
+      }
+      if (path == '/api/v1/admin/momo-config' && req.method == 'PUT') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        walletName = body['walletName'] as String? ?? walletName;
+        return jsonOk({
+          'mode': 'personal_qr',
+          'walletName': walletName,
+          'walletPhone': '0912345678',
+          'instructions': 'Quét QR MoMo',
+          'hasCustomQrImage': hasCustomQr,
+          'hasQrImage': false,
+          'qrImageUrl': '',
+        });
+      }
+      if (path == '/api/v1/admin/momo-qr' && req.method == 'DELETE') {
+        hasCustomQr = false;
+        return jsonOk({
+          'mode': 'personal_qr',
+          'walletName': walletName,
+          'walletPhone': '0912345678',
+          'instructions': 'Quét QR MoMo',
+          'hasCustomQrImage': false,
+          'hasQrImage': false,
+          'qrImageUrl': '',
+        });
+      }
+      return jsonOk({});
+    });
+
+    final api = DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: p0Mock);
+    final controller = DreamAppController(
+      api: api,
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+
+    // 1. AuthScreen in production hides Demo button, shows Google button, and completes Forgot Password OTP
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: AuthScreen(controller: controller),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('auth_demo_login_btn')), findsNothing);
+    expect(find.byKey(const Key('auth_google_login_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('auth_forgot_password_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('forgot_email_input')), 'buyer@dreammusic.app');
+    await tester.tap(find.byKey(const Key('forgot_send_otp_btn')));
+    await tester.pumpAndSettle();
+    expect(forgotCalled, isTrue);
+
+    await tester.enterText(find.byKey(const Key('forgot_otp_input')), '123456');
+    await tester.enterText(find.byKey(const Key('forgot_new_password_input')), 'newpass789');
+    await tester.tap(find.byKey(const Key('forgot_reset_confirm_btn')));
+    await tester.pumpAndSettle();
+    expect(resetCalled, isTrue);
+
+    // 2. MoMo Checkout in production hides Sandbox Confirm & submits customer proof
+    controller.isConnected = true;
+    controller.user = const DreamUser(
+      id: 'usr_admin',
+      email: 'admin@dreammusic.app',
+      handle: 'admin',
+      displayName: 'Admin',
+      avatarUrl: '',
+      playlistCount: 0,
+      likedTrackCount: 0,
+      followingCount: 0,
+      planTier: 'free',
+      audioQuality: 'auto',
+      sleepTimerMinutes: 0,
+      role: 'admin',
+    );
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: PlusPaymentScreen(controller: controller),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('generate_qr_order_btn')));
+    await tester.tap(find.byKey(const Key('generate_qr_order_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('confirm_qr_payment_btn')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('momo_proof_ref_input')));
+    await tester.enterText(find.byKey(const Key('momo_proof_ref_input')), 'TX889900');
+    await tester.ensureVisible(find.byKey(const Key('submit_momo_proof_btn')));
+    await tester.tap(find.byKey(const Key('submit_momo_proof_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.activeQrOrder?.isAwaitingReview, isTrue);
+
+    // 3. AdminPanelScreen shows Dashboard total tracks (12 bài hát), approves order & runs MoMo QR CRUD
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: AdminPanelScreen(controller: controller),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('admin_dashboard_total_tracks_card')), findsOneWidget);
+    expect(find.text('12 bài hát'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('admin_tab_orders')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('admin_approve_order_ord_momo_1')));
+    await tester.pumpAndSettle();
+    expect(approvedOrderId, 'ord_momo_1');
+
+    await tester.tap(find.byKey(const Key('admin_tab_momo_qr')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).last, const Offset(0, -420));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('admin_momo_wallet_name_input')), 'NGUYEN KIET VIP');
+    await tester.drag(find.byType(ListView).last, const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('admin_save_momo_config_btn')));
+    await tester.pumpAndSettle();
+    expect(walletName, 'NGUYEN KIET VIP');
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, 660));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('admin_delete_momo_qr_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('admin_confirm_delete_momo_qr_btn')));
+    await tester.pumpAndSettle();
+    expect(hasCustomQr, isFalse);
+    expect(find.byKey(const Key('admin_delete_momo_qr_btn')), findsNothing);
+  });
+
+  testWidgets('P1 Offline Vault CRUD (15-track Free cap) & Host Room CRUD (Rename, Member Control, Delete)', (tester) async {
+    var roomName = 'Initial Room';
+    var allowMember = false;
+    var roomDeleted = false;
+
+    final p1Mock = MockClient((req) async {
+      final path = req.url.path;
+      Map<String, dynamic> wrap(dynamic data) => {'success': true, 'data': data, 'error': null};
+      http.Response jsonOk(dynamic data, {int code = 200}) => http.Response(
+            jsonEncode(wrap(data)),
+            code,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+
+      Map<String, dynamic> roomJson() => {
+            'id': 'room_p1',
+            'code': 'DRM777',
+            'name': roomName,
+            'hostUserId': 'usr_host',
+            'hostDisplayName': 'Host User',
+            'isActive': !roomDeleted,
+            'isJoined': !roomDeleted,
+            'allowMemberControl': allowMember,
+            'isPlaying': false,
+            'positionMs': 0,
+            'updatedAt': DateTime.now().toUtc().toIso8601String(),
+            'memberCount': 1,
+            'currentTrack': null,
+            'queue': [],
+            'availableTracks': [],
+            'members': [
+              {
+                'userId': 'usr_host',
+                'displayName': 'Host User',
+                'handle': 'hostuser',
+                'avatarUrl': '',
+                'isHost': true,
+                'publicTrackCount': 0,
+              },
+            ],
+            'messages': [],
+          };
+
+      if (path == '/api/v1/rooms' && req.method == 'GET') {
+        return jsonOk({'items': roomDeleted ? [] : [roomJson()]});
+      }
+      if (path == '/api/v1/rooms/room_p1' && req.method == 'PATCH') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        roomName = body['name'] as String? ?? roomName;
+        allowMember = body['allowMemberControl'] as bool? ?? allowMember;
+        return jsonOk(roomJson());
+      }
+      if (path == '/api/v1/rooms/room_p1' && req.method == 'DELETE') {
+        roomDeleted = true;
+        return jsonOk({'deleted': true, 'roomId': 'room_p1'});
+      }
+      return jsonOk({});
+    });
+
+    final vault = MemoryDreamOfflineVault();
+    final controller = DreamAppController(
+      api: DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: p1Mock),
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+      offlineVault: vault,
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+
+    // 1. Offline Audio Vault CRUD + 15-track Free cap (when billing flag is enabled)
+    controller.isConnected = true;
+    controller.publicConfig = const DreamPublicConfig(billingEnabled: true);
+    controller.user = const DreamUser(
+      id: 'usr_host',
+      email: 'host@dreammusic.app',
+      handle: 'hostuser',
+      displayName: 'Host User',
+      avatarUrl: '',
+      playlistCount: 0,
+      likedTrackCount: 0,
+      followingCount: 0,
+      planTier: 'free',
+      audioQuality: 'standard',
+      sleepTimerMinutes: 0,
+    );
+
+    DreamTrack makeTrack(int idx) => DreamTrack(
+          id: 'trk_off_$idx',
+          title: 'Offline Song $idx',
+          artistName: 'Artist $idx',
+          albumTitle: 'Album',
+          durationMs: 180000,
+          coverUrl: '',
+          genreSlug: 'v-pop',
+          isLiked: false,
+          isDownloaded: false,
+        );
+
+    for (var i = 1; i <= 15; i++) {
+      await controller.downloadTrackToOfflineVault(
+        makeTrack(i),
+        preloadedBytes: [1, 2, 3, 4],
+      );
+    }
+    expect(controller.offlineEntries.length, 15);
+    expect(controller.offlineTotalBytes, 60);
+
+    // 16th track MUST be blocked for Free user
+    await expectLater(
+      () => controller.downloadTrackToOfflineVault(
+        makeTrack(16),
+        preloadedBytes: [1, 2, 3, 4],
+      ),
+      throwsA(isA<DreamApiException>()),
+    );
+
+    // Delete 1 track -> count drops to 14 -> clear all -> count drops to 0
+    await controller.removeOfflineTrack('trk_off_1');
+    expect(controller.offlineEntries.length, 14);
+    await controller.clearOfflineVault();
+    expect(controller.offlineEntries, isEmpty);
+
+    // 2. Host Room CRUD UI (Rename + Toggle Member Control + Delete with confirmation)
+    controller.activeRoom = DreamListeningRoom(
+      id: 'room_p1',
+      code: 'DRM777',
+      name: roomName,
+      hostUserId: 'usr_host',
+      hostDisplayName: 'Host User',
+      isActive: true,
+      isJoined: true,
+      allowMemberControl: false,
+      isPlaying: false,
+      positionMs: 0,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+      memberCount: 1,
+      currentTrack: null,
+      queue: const [],
+      members: const [
+        DreamRoomMember(
+          userId: 'usr_host',
+          displayName: 'Host User',
+          handle: 'hostuser',
+          avatarUrl: '',
+          isHost: true,
+          publicTrackCount: 0,
+        ),
+      ],
+      messages: const [],
+    );
+
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: ListenTogetherScreen(controller: controller),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('room_settings_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('room_rename_input')), 'Jam Night Pro');
+    await tester.tap(find.byKey(const Key('room_allow_member_control_switch')));
+    await tester.tap(find.byKey(const Key('room_settings_save_btn')));
+    await tester.pumpAndSettle();
+    expect(roomName, 'Jam Night Pro');
+    expect(allowMember, isTrue);
+    expect(find.text('Jam Night Pro'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('room_settings_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('room_delete_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('room_confirm_delete_btn')));
+    await tester.pumpAndSettle();
+    expect(roomDeleted, isTrue);
+    expect(controller.activeRoom, isNull);
+  });
+
+  testWidgets('P2/P3 Personalized Mode hides Billing & Admin UI, unlocks >15 Offline tracks, and always shows Google Login', (tester) async {
+    final personalizedMock = MockClient((req) async {
+      Map<String, dynamic> wrap(dynamic data) => {'success': true, 'data': data, 'error': null};
+      http.Response jsonOk(dynamic data) => http.Response(
+            jsonEncode(wrap(data)),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+      if (req.url.path == '/api/v1/config/public') {
+        return jsonOk({
+          'appEnv': 'development',
+          'demoLoginEnabled': true,
+          'googleAuthEnabled': false,
+          'googleOAuthRedirectEnabled': false,
+          'billingEnabled': false,
+          'adminDashboardEnabled': false,
+        });
+      }
+      return jsonOk({});
+    });
+
+    final controller = DreamAppController(
+      api: DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: personalizedMock),
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+      offlineVault: MemoryDreamOfflineVault(),
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+
+    // 1. AuthScreen ALWAYS visibly displays "Đăng nhập bằng Google Email" button
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: AuthScreen(controller: controller),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('auth_google_login_btn')), findsOneWidget);
+    expect(find.text('Đăng nhập bằng Google Email'), findsOneWidget);
+
+    // 2. Personalized Mode unlocks > 15 offline tracks even for free tier
+    controller.isConnected = true;
+    controller.user = const DreamUser(
+      id: 'usr_personal',
+      email: 'kiet@dreammusic.app',
+      handle: 'kiet',
+      displayName: 'Kiệt',
+      avatarUrl: '',
+      playlistCount: 0,
+      likedTrackCount: 0,
+      followingCount: 0,
+      planTier: 'free',
+      audioQuality: 'lossless',
+      sleepTimerMinutes: 0,
+      role: 'admin',
+    );
+    for (var i = 1; i <= 16; i++) {
+      await controller.downloadTrackToOfflineVault(
+        DreamTrack(
+          id: 'trk_unlim_$i',
+          title: 'Song $i',
+          artistName: 'Artist',
+          albumTitle: 'Album',
+          durationMs: 180000,
+          coverUrl: '',
+          genreSlug: 'v-pop',
+          isLiked: false,
+          isDownloaded: false,
+        ),
+        preloadedBytes: [1, 2, 3],
+      );
+    }
+    expect(controller.offlineEntries.length, 16);
+
+    // 3. ProfileScreen cleanly hides BOTH Dream.plus card & Admin Dashboard row
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: Scaffold(body: ProfileScreen(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('upgrade_plus_btn')), findsNothing);
+    expect(find.byKey(const Key('profile_admin_panel_row')), findsNothing);
+    expect(find.byKey(const Key('open_wrapped_btn')), findsOneWidget);
+  });
+
+  testWidgets('Dream Sanctuary Library full CRUD, 0ms Vietnamese filter, Vinyl/List toggle & Recent collection', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final uploadedTracks = <Map<String, dynamic>>[
+      {
+        'id': 'trk_sanctuary_1',
+        'ownerUserId': 'usr_kiet',
+        'isOwner': true,
+        'title': 'Đêm Mưa Hà Nội',
+        'artistName': 'Kiệt Nguyễn',
+        'albumTitle': 'Demo Tape',
+        'durationMs': 210000,
+        'coverUrl': '',
+        'genreSlug': 'indie-viet',
+        'originalFilename': 'dem_mua.mp3',
+        'mimeType': 'audio/mpeg',
+        'fileSizeBytes': 4 * 1024 * 1024,
+        'visibility': 'public',
+        'downloadCount': 0,
+        'isLiked': true,
+        'isDownloaded': false,
+        'sourceType': 'upload',
+      },
+    ];
+    final playlists = <Map<String, dynamic>>[];
+
+    http.Response ok(dynamic data, {int status = 200}) => http.Response(
+          jsonEncode({'success': true, 'data': data, 'error': null}),
+          status,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+
+    final mockClient = MockClient((req) async {
+      final path = req.url.path;
+      if (path == '/api/v1/users/me') {
+        return ok({
+          'id': 'usr_kiet',
+          'email': 'kiet@dream.app',
+          'handle': 'kiet',
+          'displayName': 'Kiệt',
+          'avatarUrl': '',
+          'stats': {
+            'playlistCount': playlists.length,
+            'likedTrackCount': uploadedTracks.where((t) => t['isLiked'] == true).length,
+            'followingCount': 0,
+          },
+          'subscription': {'tier': 'free'},
+          'settings': {'audioQuality': 'lossless', 'sleepTimerMinutes': 0},
+        });
+      }
+      if (path == '/api/v1/library') {
+        return ok({
+          'likedCount': uploadedTracks.where((t) => t['isLiked'] == true).length,
+          'downloadedCount': 0,
+          'playlists': playlists,
+          'albums': const [],
+          'artists': const [],
+          'likedTracks': uploadedTracks.where((t) => t['isLiked'] == true).toList(),
+          'downloadedTracks': const [],
+        });
+      }
+      if (path == '/api/v1/tracks/mine') {
+        return ok({'items': uploadedTracks});
+      }
+      if (path == '/api/v1/discover') {
+        return ok({
+          'moods': const [],
+          'tasteMatches': playlists,
+          'featuredTracks': uploadedTracks,
+          'recentlyPlayed': uploadedTracks,
+          'recommendedTracks': uploadedTracks,
+          'topDownloadedTracks': const [],
+        });
+      }
+      if (path == '/api/v1/history') {
+        return ok({
+          'items': uploadedTracks
+              .map((t) => {
+                    'track': t,
+                    'playedMs': 60000,
+                    'source': 'library',
+                    'playedAt': '2027-01-01T00:00:00Z',
+                  })
+              .toList(),
+        });
+      }
+      if (path == '/api/v1/genres') return ok({'items': const []});
+      if (path == '/api/v1/search/recent') return ok({'items': const []});
+      if (path == '/api/v1/rooms') return ok({'items': const []});
+      if (path == '/api/v1/playlists' && req.method == 'POST') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final created = {
+          'id': 'pl_sanc_1',
+          'ownerId': 'usr_kiet',
+          'title': body['title'] ?? 'Playlist mới',
+          'description': body['description'] ?? '',
+          'curator': 'Kiệt',
+          'badge': '',
+          'genreLabel': 'Của bạn',
+          'trackCount': 0,
+          'coverUrl': '',
+          'isDownloaded': false,
+          'isEditorial': false,
+          'isPublic': body['isPublic'] ?? false,
+          'tracks': const [],
+        };
+        playlists.insert(0, created);
+        return ok(created, status: 201);
+      }
+      if (path == '/api/v1/playlists/pl_sanc_1' && req.method == 'PATCH') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final pl = playlists.firstWhere((p) => p['id'] == 'pl_sanc_1');
+        if (body['title'] != null) pl['title'] = body['title'];
+        if (body['description'] != null) pl['description'] = body['description'];
+        if (body['isPublic'] != null) pl['isPublic'] = body['isPublic'];
+        return ok(pl);
+      }
+      if (path == '/api/v1/playlists/pl_sanc_1' && req.method == 'DELETE') {
+        playlists.removeWhere((p) => p['id'] == 'pl_sanc_1');
+        return ok({'deleted': true});
+      }
+      if (path == '/api/v1/tracks/trk_sanctuary_1' && req.method == 'PATCH') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final t = uploadedTracks.first;
+        if (body['title'] != null) t['title'] = body['title'];
+        if (body['artistName'] != null) t['artistName'] = body['artistName'];
+        if (body['albumTitle'] != null) t['albumTitle'] = body['albumTitle'];
+        if (body['genreSlug'] != null) t['genreSlug'] = body['genreSlug'];
+        if (body['visibility'] != null) t['visibility'] = body['visibility'];
+        return ok(t);
+      }
+      if (path == '/api/v1/tracks/trk_sanctuary_1' && req.method == 'DELETE') {
+        uploadedTracks.removeWhere((t) => t['id'] == 'trk_sanctuary_1');
+        return ok({'deleted': true});
+      }
+      return ok({});
+    });
+
+    final controller = DreamAppController(
+      api: DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: mockClient),
+      audioPlayer: NoopDreamAudioPlayer(),
+      sessionStorage: MemoryDreamSessionStorage(),
+      offlineVault: MemoryDreamOfflineVault(),
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+    controller.isConnected = true;
+    controller.user = const DreamUser(
+      id: 'usr_kiet',
+      email: 'kiet@dream.app',
+      handle: 'kiet',
+      displayName: 'Kiệt',
+      avatarUrl: '',
+      playlistCount: 0,
+      likedTrackCount: 1,
+      followingCount: 0,
+      planTier: 'free',
+      audioQuality: 'lossless',
+      sleepTimerMinutes: 0,
+    );
+    await controller.refreshAll(force: true);
+
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: Scaffold(body: LibraryScreen(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Bento cards visible (Liked + Offline Vault + Recently Played)
+    expect(find.byKey(const Key('library_liked_card')), findsOneWidget);
+    expect(find.byKey(const Key('library_downloaded_card')), findsOneWidget);
+    expect(find.byKey(const Key('library_recent_card')), findsOneWidget);
+
+    // 2. Create Playlist (with description) -> Read -> Toggle Vinyl/List -> Update -> Delete (confirmed)
+    await tester.tap(find.byKey(const Key('create_playlist_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('create_playlist_input')), 'Góc Chill Đêm');
+    await tester.enterText(find.byKey(const Key('create_playlist_desc_input')), 'Nhạc lo-fi');
+    await tester.tap(find.byKey(const Key('create_playlist_confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('playlist_row_pl_sanc_1')), findsOneWidget);
+
+    // Toggle Vinyl Sleeve Shelf <-> Compact List
+    expect(controller.libraryVinylGrid, isTrue);
+    await tester.ensureVisible(find.byKey(const Key('library_view_toggle_btn')));
+    await tester.tap(find.byKey(const Key('library_view_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.libraryVinylGrid, isFalse);
+
+    // 0ms Vietnamese accent-insensitive filter
+    await tester.enterText(find.byKey(const Key('library_filter_input')), 'dem mua');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('uploaded_track_trk_sanctuary_1')), findsOneWidget);
+    expect(find.byKey(const Key('playlist_row_pl_sanc_1')), findsNothing);
+    await tester.tap(find.byKey(const Key('library_filter_clear_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('playlist_row_pl_sanc_1')), findsOneWidget);
+
+    // Update Playlist via menu
+    await tester.ensureVisible(find.byKey(const Key('playlist_menu_pl_sanc_1')));
+    await tester.tap(find.byKey(const Key('playlist_menu_pl_sanc_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('playlist_menu_edit_pl_sanc_1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('library_edit_playlist_title_input')),
+      'Góc Chill Đêm V2',
+    );
+    await tester.tap(find.byKey(const Key('library_edit_playlist_save_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Góc Chill Đêm V2'), findsOneWidget);
+
+    // Delete Playlist with confirmation
+    await tester.ensureVisible(find.byKey(const Key('playlist_menu_pl_sanc_1')));
+    await tester.tap(find.byKey(const Key('playlist_menu_pl_sanc_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('playlist_menu_delete_pl_sanc_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('library_confirm_delete_playlist_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('playlist_row_pl_sanc_1')), findsNothing);
+
+    // 3. Uploaded Track Update CRUD (Edit title/artist/album) + Delete with confirmation
+    await tester.ensureVisible(find.byKey(const Key('edit_track_trk_sanctuary_1')));
+    await tester.tap(find.byKey(const Key('edit_track_trk_sanctuary_1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('edit_track_title_input')),
+      'Đêm Mưa Hà Nội (Acoustic)',
+    );
+    await tester.tap(find.byKey(const Key('edit_track_save_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Đêm Mưa Hà Nội (Acoustic)'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('delete_track_trk_sanctuary_1')));
+    await tester.tap(find.byKey(const Key('delete_track_trk_sanctuary_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_delete_uploaded_track_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('uploaded_track_trk_sanctuary_1')), findsNothing);
+  });
+
+  testWidgets('Auto-Synced Lyrics for external tracks: auto-fetch, tap-to-seek, ±0.5s offset & full CRUD', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var storedLines = <Map<String, dynamic>>[
+      {'timeMs': 2000, 'line': 'Em là ai từ đâu bước đến nơi đây'},
+      {'timeMs': 8000, 'line': 'Em là ai tựa như ánh nắng ban mai'},
+    ];
+    Duration? lastSeek;
+
+    http.Response ok(dynamic data) => http.Response(
+          jsonEncode({'success': true, 'data': data, 'error': null}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/v1/tracks/dz_song_1/lyrics' && req.method == 'GET') {
+        return ok({
+          'trackId': 'dz_song_1',
+          'source': storedLines.isEmpty ? 'none' : 'lrclib_synced',
+          'isSynced': storedLines.isNotEmpty,
+          'lines': storedLines,
+        });
+      }
+      if (req.url.path == '/api/v1/tracks/dz_song_1/lyrics' && req.method == 'PUT') {
+        storedLines = [
+          {'timeMs': 3000, 'line': 'Lời bài hát đã chỉnh sửa'},
+        ];
+        return ok({
+          'trackId': 'dz_song_1',
+          'source': 'custom',
+          'isSynced': true,
+          'lines': storedLines,
+        });
+      }
+      if (req.url.path == '/api/v1/tracks/dz_song_1/lyrics' && req.method == 'DELETE') {
+        storedLines = [];
+        return ok({'trackId': 'dz_song_1', 'deleted': true, 'lines': const []});
+      }
+      return ok({});
+    });
+
+    final player = _SeekTrackingAudioPlayer(onSeek: (d) => lastSeek = d);
+    final controller = DreamAppController(
+      api: DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: mockClient),
+      audioPlayer: player,
+      sessionStorage: MemoryDreamSessionStorage(),
+      offlineVault: MemoryDreamOfflineVault(),
+      fileSaver: ({
+        required List<int> bytes,
+        required String filename,
+        required String mimeType,
+      }) async =>
+          '/downloads/$filename',
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+    controller.isConnected = true;
+
+    // 1. Play external Deezer track -> automatically fetches synced lyrics (no longer wiped!)
+    const extTrack = DreamTrack(
+      id: 'dz_song_1',
+      title: 'Nơi Này Có Anh',
+      artistName: 'Sơn Tùng M-TP',
+      albumTitle: 'Single',
+      durationMs: 260000,
+      coverUrl: '',
+      genreSlug: 'v-pop',
+      isLiked: false,
+      isDownloaded: false,
+      sourceType: 'deezer',
+      externalStreamUrl: 'https://cdnt-preview.dzcdn.net/demo.mp3',
+    );
+    await controller.playTrack(extTrack, newQueue: const [extTrack]);
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: Scaffold(body: FullPlayerSheet(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đồng bộ LRCLIB'), findsOneWidget);
+    expect(find.text('Em là ai từ đâu bước đến nơi đây'), findsOneWidget);
+    expect(find.text('Em là ai tựa như ánh nắng ban mai'), findsOneWidget);
+
+    // 2. Tap 2nd lyric line -> seeks player to 8000ms
+    await tester.tap(find.byKey(const Key('lyric_line_1')));
+    await tester.pumpAndSettle();
+    expect(lastSeek, const Duration(milliseconds: 8000));
+
+    // 3. Adjust sync offset (+0.5s / reset)
+    await tester.tap(find.byKey(const Key('lyric_offset_plus_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.lyricOffsetMs, 500);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('lyric_offset_reset_btn')),
+        matching: find.text('+0.5s'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('lyric_offset_reset_btn')));
+    await tester.pumpAndSettle();
+    expect(controller.lyricOffsetMs, 0);
+
+    // 4. Update lyrics (CRUD Update)
+    await tester.tap(find.byKey(const Key('edit_lyrics_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('edit_lyrics_dialog_input')),
+      '[00:03.00] Lời bài hát đã chỉnh sửa',
+    );
+    await tester.tap(find.byKey(const Key('save_lyrics_dialog_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Lời bài hát đã chỉnh sửa'), findsOneWidget);
+
+    // 5. Delete lyrics with confirmation (CRUD Delete)
+    await tester.tap(find.byKey(const Key('delete_lyrics_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_delete_lyrics_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Bài hát này chưa có lời đồng bộ.'), findsOneWidget);
+  });
+
+  testWidgets('Full Player downloads external track and stays synced with external play/pause & duration updates', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final playingCtrl = StreamController<bool>.broadcast();
+    final durationCtrl = StreamController<Duration?>.broadcast();
+    addTearDown(playingCtrl.close);
+    addTearDown(durationCtrl.close);
+
+    var downloadRequestedWithExternalUrl = false;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/v1/tracks/aud_ext_1/download') {
+        downloadRequestedWithExternalUrl =
+            (req.url.queryParameters['externalUrl'] ?? '').contains('audius.co');
+        return http.Response.bytes(
+          List<int>.filled(512, 9),
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'success': true, 'data': const {}, 'error': null}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    final player = _SyncTestAudioPlayer(
+      playingStream: playingCtrl.stream,
+      durationStream: durationCtrl.stream,
+    );
+    final controller = DreamAppController(
+      api: DreamApiClient(baseUrl: 'http://localhost:8080', httpClient: mockClient),
+      audioPlayer: player,
+      sessionStorage: MemoryDreamSessionStorage(),
+      offlineVault: MemoryDreamOfflineVault(),
+      fileSaver: ({
+        required List<int> bytes,
+        required String filename,
+        required String mimeType,
+      }) async =>
+          '/downloads/$filename',
+      autoLoginDemo: false,
+    );
+    addTearDown(controller.dispose);
+    controller.isConnected = true;
+
+    const extTrack = DreamTrack(
+      id: 'aud_ext_1',
+      title: 'Midnight Drift',
+      artistName: 'Audius Artist',
+      albumTitle: 'Single',
+      durationMs: 180000,
+      coverUrl: '',
+      genreSlug: 'electronic',
+      isLiked: false,
+      isDownloaded: false,
+      sourceType: 'audius',
+      externalStreamUrl: 'https://api.audius.co/v1/tracks/aud_ext_1/stream',
+    );
+    await controller.playTrack(extTrack, newQueue: const [extTrack]);
+
+    // 1. Duration stream update MUST preserve sourceType & externalStreamUrl
+    durationCtrl.add(const Duration(seconds: 195));
+    await tester.pump();
+    expect(controller.currentTrack?.durationMs, 195000);
+    expect(controller.currentTrack?.sourceType, 'audius');
+    expect(controller.currentTrack?.externalStreamUrl, extTrack.externalStreamUrl);
+
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => MaterialApp(
+          theme: buildDreamTheme(isDark: true),
+          home: Scaffold(body: FullPlayerSheet(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 2. External pause event (e.g. OS/headphone/browser media bar) syncs UI immediately
+    expect(controller.isPlaying, isTrue);
+    playingCtrl.add(false);
+    await tester.pumpAndSettle();
+    expect(controller.isPlaying, isFalse);
+
+    // Resuming from external play event syncs back to true
+    playingCtrl.add(true);
+    await tester.pumpAndSettle();
+    expect(controller.isPlaying, isTrue);
+
+    // 3. Full Player Download button downloads external track via backend proxy & updates state
+    await tester.tap(find.byKey(const Key('full_player_download_btn')));
+    await tester.pumpAndSettle();
+    expect(downloadRequestedWithExternalUrl, isTrue);
+    expect(controller.currentTrack?.isDownloaded, isTrue);
+    expect(controller.offlineEntries.any((e) => e.trackId == 'aud_ext_1'), isTrue);
+
+    // 4. Tapping download again lets user remove download cleanly
+    await tester.tap(find.byKey(const Key('full_player_download_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('full_player_remove_download_opt')));
+    await tester.pumpAndSettle();
+    expect(controller.currentTrack?.isDownloaded, isFalse);
+    expect(controller.offlineEntries.any((e) => e.trackId == 'aud_ext_1'), isFalse);
+
+    // 5. Tapping the currently playing track card outside Full Player (e.g. Phát gần đây) pauses instead of restarting!
+    expect(controller.isPlaying, isTrue);
+    final ctx = tester.element(find.byType(FullPlayerSheet));
+    await playOrOpenTrack(ctx, controller, extTrack, newQueue: const [extTrack]);
+    await tester.pumpAndSettle();
+    expect(controller.isPlaying, isFalse);
+    await playOrOpenTrack(ctx, controller, extTrack, newQueue: const [extTrack]);
+    await tester.pumpAndSettle();
+    expect(controller.isPlaying, isTrue);
+  });
+}
+
+class _SyncTestAudioPlayer extends NoopDreamAudioPlayer {
+  _SyncTestAudioPlayer({
+    required this.playingStream,
+    required this.durationStream,
+  });
+
+  @override
+  final Stream<bool> playingStream;
+
+  @override
+  final Stream<Duration?> durationStream;
+}
+
+class _SeekTrackingAudioPlayer extends NoopDreamAudioPlayer {
+  _SeekTrackingAudioPlayer({required this.onSeek});
+
+  final void Function(Duration position) onSeek;
+
+  @override
+  Future<void> seek(Duration position) async {
+    onSeek(position);
+    await super.seek(position);
+  }
 }
 
 class _TestAudioPlayer extends NoopDreamAudioPlayer {

@@ -81,6 +81,30 @@ abstract class MusicRepository {
     required String currentPasswordHash,
     required String newPasswordHash,
   });
+  /// Directly replaces stored password hash (used for transparent PBKDF2 re-hash & OTP reset).
+  Future<bool> setUserPasswordHash({
+    required String userId,
+    required String newPasswordHash,
+  });
+  Future<UserProfile?> setUserRole({
+    required String userId,
+    required String role,
+  });
+  Future<UserProfile?> setUserEmailVerified({
+    required String userId,
+    required bool verified,
+  });
+  Future<void> createOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+    required DateTime expiresAt,
+  });
+  Future<bool> consumeOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+  });
   Future<UserProfile?> updateUserSettings({
     required String userId,
     String? audioQuality,
@@ -108,8 +132,41 @@ abstract class MusicRepository {
     String paymentMethod = 'vietqr',
   });
   Future<PaymentOrder?> getPaymentOrder(String userId, String orderId);
+  Future<PaymentOrder?> getPaymentOrderById(String orderId);
+  Future<List<PaymentOrder>> listUserPaymentOrders(String userId);
+  Future<List<PaymentOrder>> listAdminPaymentOrders({String? status});
+  Future<PaymentOrderMutationResult> submitPaymentOrderProof({
+    required String userId,
+    required String orderId,
+    required String reference,
+    String note = '',
+    String? proofImagePath,
+  });
+  Future<PaymentOrderMutationResult> approvePaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  });
+  Future<PaymentOrderMutationResult> rejectPaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  });
+  Future<PaymentOrderMutationResult> confirmPaymentOrderByWebhook({
+    required String orderId,
+    required int amountVnd,
+    required String transId,
+  });
   Future<PaymentOrderMutationResult> confirmPaymentOrder(String userId, String orderId);
   Future<PaymentOrderMutationResult> cancelPaymentOrder(String userId, String orderId);
+  Future<MomoPaymentConfig> getMomoPaymentConfig();
+  Future<MomoPaymentConfig> updateMomoPaymentConfig({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+    bool? hasCustomQrImage,
+  });
 
   // --- Discover & Notifications ---
   Future<DiscoverPayload> getDiscover({
@@ -179,6 +236,7 @@ abstract class MusicRepository {
   });
   Future<TrackMutationResult> deleteUploadedTrack(String userId, String trackId);
   Future<List<LyricLine>> getTrackLyrics(String trackId);
+  Future<void> saveCachedTrackLyrics(String trackId, List<LyricLine> lyrics);
   Future<List<TrackItem>> getRadioTracks({
     required String userId,
     required String seedTrackId,
@@ -238,6 +296,11 @@ abstract class MusicRepository {
     required String playlistId,
     required String trackId,
   });
+  Future<PlaylistMutationResult> reorderPlaylistTracks({
+    required String userId,
+    required String playlistId,
+    required List<String> trackIds,
+  });
   Future<PlaylistMutationResult> downloadPlaylist({
     required String userId,
     required String playlistId,
@@ -284,6 +347,20 @@ abstract class MusicRepository {
     required String roomId,
     required String message,
   });
+  Future<RoomMutationResult> updateListeningRoom({
+    required String userId,
+    required String roomId,
+    String? name,
+    bool? allowMemberControl,
+    String? newHostUserId,
+  });
+  Future<RoomMutationResult> deleteListeningRoom({
+    required String userId,
+    required String roomId,
+  });
+
+  // --- Admin Analytics Dashboard ---
+  Future<AdminDashboardStats> getAdminDashboardStats();
 
   // --- Dream Wrapped / User Listening Insights ---
   Future<UserListeningInsights> getUserListeningInsights(

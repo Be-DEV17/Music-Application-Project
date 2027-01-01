@@ -74,6 +74,27 @@ abstract class AudioFileStorage {
     required int maxBytes,
   });
 
+  Future<SavedAudioFile> saveMomoQrBytes({
+    required String extension,
+    required String mimeType,
+    required List<int> bytes,
+  });
+
+  Future<({Uint8List bytes, String mimeType})?> readMomoQrFile();
+
+  Future<void> deleteMomoQrFile();
+
+  Future<SavedAudioFile> savePaymentProofBytes({
+    required String orderId,
+    required String extension,
+    required String mimeType,
+    required List<int> bytes,
+  });
+
+  Future<({Uint8List bytes, String mimeType})?> readPaymentProofFile(String orderId);
+
+  Future<void> deletePaymentProofFile(String orderId);
+
   File? resolveLocalFile(String relativePath);
 }
 
@@ -406,6 +427,96 @@ class LocalAudioFileStorage implements AudioFileStorage {
         } catch (_) {}
       }
       rethrow;
+    }
+  }
+
+  @override
+  Future<SavedAudioFile> saveMomoQrBytes({
+    required String extension,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    await deleteMomoQrFile();
+    final safeExt = _sanitizeSegment(extension);
+    final rel = '_billing/momo_qr.$safeExt';
+    final file = _resolveRelative(rel);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes, flush: true);
+    return SavedAudioFile(
+      relativePath: rel,
+      sizeBytes: bytes.length,
+      mimeType: mimeType,
+    );
+  }
+
+  @override
+  Future<({Uint8List bytes, String mimeType})?> readMomoQrFile() async {
+    for (final ext in const ['png', 'jpg', 'webp']) {
+      final file = _resolveRelative('_billing/momo_qr.$ext');
+      if (await file.exists()) {
+        return (
+          bytes: await file.readAsBytes(),
+          mimeType: allowedCoverExtensions[ext] ?? 'image/png',
+        );
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<void> deleteMomoQrFile() async {
+    for (final ext in const ['png', 'jpg', 'webp']) {
+      final file = _resolveRelative('_billing/momo_qr.$ext');
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+  }
+
+  @override
+  Future<SavedAudioFile> savePaymentProofBytes({
+    required String orderId,
+    required String extension,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    await deletePaymentProofFile(orderId);
+    final safeOrder = _sanitizeSegment(orderId);
+    final safeExt = _sanitizeSegment(extension);
+    final rel = '_billing/proof_$safeOrder.$safeExt';
+    final file = _resolveRelative(rel);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes, flush: true);
+    return SavedAudioFile(
+      relativePath: rel,
+      sizeBytes: bytes.length,
+      mimeType: mimeType,
+    );
+  }
+
+  @override
+  Future<({Uint8List bytes, String mimeType})?> readPaymentProofFile(String orderId) async {
+    final safeOrder = _sanitizeSegment(orderId);
+    for (final ext in const ['jpg', 'png', 'webp']) {
+      final file = _resolveRelative('_billing/proof_$safeOrder.$ext');
+      if (await file.exists()) {
+        return (
+          bytes: await file.readAsBytes(),
+          mimeType: allowedCoverExtensions[ext] ?? 'image/jpeg',
+        );
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<void> deletePaymentProofFile(String orderId) async {
+    final safeOrder = _sanitizeSegment(orderId);
+    for (final ext in const ['jpg', 'png', 'webp']) {
+      final file = _resolveRelative('_billing/proof_$safeOrder.$ext');
+      if (await file.exists()) {
+        await file.delete();
+      }
     }
   }
 

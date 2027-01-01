@@ -11,6 +11,8 @@ class DreamUser {
     required this.planTier,
     required this.audioQuality,
     required this.sleepTimerMinutes,
+    this.role = 'user',
+    this.emailVerified = false,
   });
 
   final String id;
@@ -24,8 +26,11 @@ class DreamUser {
   final String planTier;
   final String audioQuality;
   final int sleepTimerMinutes;
+  final String role;
+  final bool emailVerified;
 
   bool get isPlus => planTier == 'plus';
+  bool get isAdmin => role == 'admin';
 
   factory DreamUser.fromJson(Map<String, dynamic> json) {
     final stats = json['stats'] as Map<String, dynamic>? ?? const {};
@@ -43,6 +48,173 @@ class DreamUser {
       planTier: sub['tier'] as String? ?? 'free',
       audioQuality: settings['audioQuality'] as String? ?? 'auto',
       sleepTimerMinutes: (settings['sleepTimerMinutes'] as num? ?? 0).toInt(),
+      role: json['role'] as String? ??
+          ((json['isAdmin'] as bool? ?? false) ? 'admin' : 'user'),
+      emailVerified: json['emailVerified'] as bool? ?? false,
+    );
+  }
+}
+
+class DreamPublicConfig {
+  const DreamPublicConfig({
+    this.appEnv = 'development',
+    this.demoLoginEnabled = true,
+    this.googleAuthEnabled = false,
+    this.googleOAuthRedirectEnabled = false,
+    this.googleClientId = '',
+    this.billingEnabled = false,
+    this.adminDashboardEnabled = false,
+    this.momoMode = 'personal_qr',
+    this.mockPaymentEnabled = true,
+  });
+
+  final String appEnv;
+  final bool demoLoginEnabled;
+  final bool googleAuthEnabled;
+  final bool googleOAuthRedirectEnabled;
+  final String googleClientId;
+  final bool billingEnabled;
+  final bool adminDashboardEnabled;
+  final String momoMode;
+  final bool mockPaymentEnabled;
+
+  factory DreamPublicConfig.fromJson(Map<String, dynamic> json) {
+    return DreamPublicConfig(
+      appEnv: json['appEnv'] as String? ?? 'development',
+      demoLoginEnabled: json['demoLoginEnabled'] as bool? ?? true,
+      googleAuthEnabled: json['googleAuthEnabled'] as bool? ?? false,
+      googleOAuthRedirectEnabled: json['googleOAuthRedirectEnabled'] as bool? ?? false,
+      googleClientId: json['googleClientId'] as String? ?? '',
+      billingEnabled: json['billingEnabled'] as bool? ?? false,
+      adminDashboardEnabled: json['adminDashboardEnabled'] as bool? ?? false,
+      momoMode: json['momoMode'] as String? ?? 'personal_qr',
+      mockPaymentEnabled: json['mockPaymentEnabled'] as bool? ?? true,
+    );
+  }
+}
+
+class DreamAdminDashboard {
+  const DreamAdminDashboard({
+    required this.totalTracks,
+    required this.uploadedTracksCount,
+    required this.publicUploadedTracksCount,
+    required this.privateUploadedTracksCount,
+    required this.externalTracksCount,
+    required this.tracksBySource,
+    required this.tracksByGenre,
+    required this.totalUsers,
+    required this.plusUsers,
+    required this.verifiedUsers,
+    required this.adminUsers,
+    required this.totalPlaylists,
+    required this.activeRoomsCount,
+    required this.activeWsConnections,
+    required this.pendingPaymentOrdersCount,
+    required this.paidOrdersCount,
+    required this.totalRevenueVnd,
+    required this.totalReportsCount,
+    required this.totalAudioBytes,
+    required this.totalWallpaperBytes,
+    required this.totalPlays,
+    required this.totalDownloads,
+    required this.recentUploadedTracks,
+  });
+
+  final int totalTracks;
+  final int uploadedTracksCount;
+  final int publicUploadedTracksCount;
+  final int privateUploadedTracksCount;
+  final int externalTracksCount;
+  final Map<String, int> tracksBySource;
+  final Map<String, int> tracksByGenre;
+  final int totalUsers;
+  final int plusUsers;
+  final int verifiedUsers;
+  final int adminUsers;
+  final int totalPlaylists;
+  final int activeRoomsCount;
+  final int activeWsConnections;
+  final int pendingPaymentOrdersCount;
+  final int paidOrdersCount;
+  final int totalRevenueVnd;
+  final int totalReportsCount;
+  final int totalAudioBytes;
+  final int totalWallpaperBytes;
+  final int totalPlays;
+  final int totalDownloads;
+  final List<DreamTrack> recentUploadedTracks;
+
+  factory DreamAdminDashboard.fromJson(Map<String, dynamic> json) {
+    Map<String, int> parseIntMap(dynamic raw) {
+      if (raw is! Map) return const {};
+      return raw.map(
+        (k, v) => MapEntry(k.toString(), (v as num? ?? 0).toInt()),
+      );
+    }
+
+    return DreamAdminDashboard(
+      totalTracks: (json['totalTracks'] as num? ?? 0).toInt(),
+      uploadedTracksCount: (json['uploadedTracksCount'] as num? ?? 0).toInt(),
+      publicUploadedTracksCount: (json['publicUploadedTracksCount'] as num? ?? 0).toInt(),
+      privateUploadedTracksCount: (json['privateUploadedTracksCount'] as num? ?? 0).toInt(),
+      externalTracksCount: (json['externalTracksCount'] as num? ?? 0).toInt(),
+      tracksBySource: parseIntMap(json['tracksBySource']),
+      tracksByGenre: parseIntMap(json['tracksByGenre']),
+      totalUsers: (json['totalUsers'] as num? ?? 0).toInt(),
+      plusUsers: (json['plusUsers'] as num? ?? 0).toInt(),
+      verifiedUsers: (json['verifiedUsers'] as num? ?? 0).toInt(),
+      adminUsers: (json['adminUsers'] as num? ?? 0).toInt(),
+      totalPlaylists: (json['totalPlaylists'] as num? ?? 0).toInt(),
+      activeRoomsCount: (json['activeRoomsCount'] as num? ?? 0).toInt(),
+      activeWsConnections: (json['activeWsConnections'] as num? ?? 0).toInt(),
+      pendingPaymentOrdersCount: (json['pendingPaymentOrdersCount'] as num? ?? 0).toInt(),
+      paidOrdersCount: (json['paidOrdersCount'] as num? ?? 0).toInt(),
+      totalRevenueVnd: (json['totalRevenueVnd'] as num? ?? 0).toInt(),
+      totalReportsCount: (json['totalReportsCount'] as num? ?? 0).toInt(),
+      totalAudioBytes: (json['totalAudioBytes'] as num? ?? 0).toInt(),
+      totalWallpaperBytes: (json['totalWallpaperBytes'] as num? ?? 0).toInt(),
+      totalPlays: (json['totalPlays'] as num? ?? 0).toInt(),
+      totalDownloads: (json['totalDownloads'] as num? ?? 0).toInt(),
+      recentUploadedTracks: (json['recentUploadedTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DreamMomoConfig {
+  const DreamMomoConfig({
+    this.mode = 'personal_qr',
+    this.walletName = 'DREAM MUSIC',
+    this.walletPhone = '0900000000',
+    this.instructions =
+        'Mở ứng dụng MoMo -> Quét mã QR -> Nhập đúng số tiền và nội dung chuyển khoản -> Bấm "Tôi đã chuyển khoản".',
+    this.hasCustomQrImage = false,
+    this.hasQrImage = false,
+    this.qrImageUrl = '',
+    this.updatedAt = '',
+  });
+
+  final String mode;
+  final String walletName;
+  final String walletPhone;
+  final String instructions;
+  final bool hasCustomQrImage;
+  final bool hasQrImage;
+  final String qrImageUrl;
+  final String updatedAt;
+
+  factory DreamMomoConfig.fromJson(Map<String, dynamic> json) {
+    return DreamMomoConfig(
+      mode: json['mode'] as String? ?? 'personal_qr',
+      walletName: json['walletName'] as String? ?? 'DREAM MUSIC',
+      walletPhone: json['walletPhone'] as String? ?? '0900000000',
+      instructions: json['instructions'] as String? ?? '',
+      hasCustomQrImage: json['hasCustomQrImage'] as bool? ?? false,
+      hasQrImage: json['hasQrImage'] as bool? ?? false,
+      qrImageUrl: json['qrImageUrl'] as String? ?? '',
+      updatedAt: json['updatedAt'] as String? ?? '',
     );
   }
 }
@@ -204,6 +376,7 @@ class DreamTrack {
     int? downloadCount,
     String? title,
     String? artistName,
+    int? durationMs,
   }) {
     return DreamTrack(
       id: id,
@@ -212,7 +385,7 @@ class DreamTrack {
       title: title ?? this.title,
       artistName: artistName ?? this.artistName,
       albumTitle: albumTitle,
-      durationMs: durationMs,
+      durationMs: durationMs ?? this.durationMs,
       coverUrl: coverUrl,
       genreSlug: genreSlug,
       originalFilename: originalFilename,
@@ -426,6 +599,8 @@ class DreamArtist {
     required this.avatarUrl,
     required this.verified,
     required this.isFollowing,
+    this.topTracks = const [],
+    this.albums = const [],
   });
 
   final String id;
@@ -433,6 +608,8 @@ class DreamArtist {
   final String avatarUrl;
   final bool verified;
   final bool isFollowing;
+  final List<DreamTrack> topTracks;
+  final List<DreamAlbum> albums;
 
   factory DreamArtist.fromJson(Map<String, dynamic> json) {
     return DreamArtist(
@@ -441,6 +618,14 @@ class DreamArtist {
       avatarUrl: json['avatarUrl'] as String? ?? '',
       verified: json['verified'] as bool? ?? false,
       isFollowing: json['isFollowing'] as bool? ?? false,
+      topTracks: (json['topTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+      albums: (json['albums'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamAlbum.fromJson)
+          .toList(),
     );
   }
 }
@@ -452,6 +637,8 @@ class DreamAlbum {
     required this.artistName,
     required this.coverUrl,
     required this.albumType,
+    this.releaseDate = '',
+    this.tracks = const [],
   });
 
   final String id;
@@ -459,6 +646,8 @@ class DreamAlbum {
   final String artistName;
   final String coverUrl;
   final String albumType;
+  final String releaseDate;
+  final List<DreamTrack> tracks;
 
   factory DreamAlbum.fromJson(Map<String, dynamic> json) {
     return DreamAlbum(
@@ -467,6 +656,11 @@ class DreamAlbum {
       artistName: json['artistName'] as String? ?? '',
       coverUrl: json['coverUrl'] as String? ?? '',
       albumType: json['albumType'] as String? ?? 'album',
+      releaseDate: json['releaseDate'] as String? ?? '',
+      tracks: (json['tracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
     );
   }
 }
@@ -564,6 +758,13 @@ class DreamPaymentOrder {
     required this.status,
     required this.expiresAt,
     this.paidAt,
+    this.proofReference = '',
+    this.proofNote = '',
+    this.hasProofImage = false,
+    this.proofImageUrl = '',
+    this.reviewNote = '',
+    this.userEmail = '',
+    this.userDisplayName = '',
   });
 
   final String id;
@@ -579,9 +780,18 @@ class DreamPaymentOrder {
   final String status;
   final String expiresAt;
   final String? paidAt;
+  final String proofReference;
+  final String proofNote;
+  final bool hasProofImage;
+  final String proofImageUrl;
+  final String reviewNote;
+  final String userEmail;
+  final String userDisplayName;
 
   bool get isPending => status == 'pending';
+  bool get isAwaitingReview => status == 'awaiting_review';
   bool get isPaid => status == 'paid';
+  bool get isRejected => status == 'rejected';
 
   factory DreamPaymentOrder.fromJson(Map<String, dynamic> json) {
     return DreamPaymentOrder(
@@ -589,15 +799,22 @@ class DreamPaymentOrder {
       planCode: json['planCode'] as String? ?? '',
       planName: json['planName'] as String? ?? 'Dream.plus',
       amountVnd: (json['amountVnd'] as num? ?? 0).toInt(),
-      paymentMethod: json['paymentMethod'] as String? ?? 'vietqr',
+      paymentMethod: json['paymentMethod'] as String? ?? 'momo_qr',
       qrPayload: json['qrPayload'] as String? ?? '',
-      bankName: json['bankName'] as String? ?? 'MB Bank',
-      accountNumber: json['accountNumber'] as String? ?? '088820269999',
-      accountName: json['accountName'] as String? ?? 'DREAM MUSIC JSC',
+      bankName: json['bankName'] as String? ?? 'Ví MoMo',
+      accountNumber: json['accountNumber'] as String? ?? '0900000000',
+      accountName: json['accountName'] as String? ?? 'DREAM MUSIC',
       transferContent: json['transferContent'] as String? ?? '',
       status: json['status'] as String? ?? 'pending',
       expiresAt: json['expiresAt'] as String? ?? '',
       paidAt: json['paidAt'] as String?,
+      proofReference: json['proofReference'] as String? ?? '',
+      proofNote: json['proofNote'] as String? ?? '',
+      hasProofImage: json['hasProofImage'] as bool? ?? false,
+      proofImageUrl: json['proofImageUrl'] as String? ?? '',
+      reviewNote: json['reviewNote'] as String? ?? '',
+      userEmail: json['userEmail'] as String? ?? '',
+      userDisplayName: json['userDisplayName'] as String? ?? '',
     );
   }
 }
@@ -713,6 +930,7 @@ class DreamListeningRoom {
     required this.members,
     required this.messages,
     this.availableTracks = const [],
+    this.allowMemberControl = false,
   });
 
   final String id;
@@ -722,6 +940,7 @@ class DreamListeningRoom {
   final String hostDisplayName;
   final bool isActive;
   final bool isJoined;
+  final bool allowMemberControl;
   final bool isPlaying;
   final int positionMs;
   final String updatedAt;
@@ -746,6 +965,7 @@ class DreamListeningRoom {
       hostDisplayName: json['hostDisplayName'] as String? ?? 'Host',
       isActive: json['isActive'] as bool? ?? true,
       isJoined: json['isJoined'] as bool? ?? false,
+      allowMemberControl: json['allowMemberControl'] as bool? ?? false,
       isPlaying: json['isPlaying'] as bool? ?? false,
       positionMs: (json['positionMs'] as num? ?? 0).toInt(),
       updatedAt: json['updatedAt'] as String? ?? '',

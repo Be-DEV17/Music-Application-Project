@@ -8,6 +8,7 @@ import '../widgets/dream_desktop_install_dialog.dart';
 import '../widgets/dream_smooth_background.dart';
 import '../widgets/profile_visibility_tracks_card.dart';
 import 'account_security_screen.dart';
+import 'admin_panel_screen.dart';
 import 'listen_together_screen.dart';
 import 'plus_payment_screen.dart';
 import 'settings_screen.dart';
@@ -357,88 +358,90 @@ class ProfileScreen extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF1E113A), Color(0xFF3B1A7A)],
+            if (controller.publicConfig.billingEnabled) ...[
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF1E113A), Color(0xFF3B1A7A)],
+                  ),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: DreamColors.violetLight.withValues(alpha: 0.28),
+                  ),
                 ),
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(
-                  color: DreamColors.violetLight.withValues(alpha: 0.28),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Dream.plus',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Dream.plus',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          user.isPlus ? 'ĐANG HOẠT ĐỘNG' : 'NGHE TRỌN CẢM XÚC',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: user.isPlus
-                                ? DreamColors.violetLight
-                                : Colors.white.withValues(alpha: 0.65),
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.5,
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            user.isPlus ? 'ĐANG HOẠT ĐỘNG' : 'NGHE TRỌN CẢM XÚC',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: user.isPlus
+                                  ? DreamColors.violetLight
+                                  : Colors.white.withValues(alpha: 0.65),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.5,
+                            ),
                           ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Không quảng cáo. Nhạc chất lượng cao Lossless.',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 13,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Không quảng cáo. Nhạc chất lượng cao Lossless.',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.78),
-                      fontSize: 13,
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  ElevatedButton(
-                    key: const Key('upgrade_plus_btn'),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => PlusPaymentScreen(controller: controller),
-                        ),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: user.isPlus ? Colors.white24 : Colors.white,
-                      foregroundColor:
-                          user.isPlus ? Colors.white : DreamColors.violetDeep,
-                      shape: const StadiumBorder(),
-                      elevation: 0,
+                    const SizedBox(height: 14),
+                    ElevatedButton(
+                      key: const Key('upgrade_plus_btn'),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => PlusPaymentScreen(controller: controller),
+                          ),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: user.isPlus ? Colors.white24 : Colors.white,
+                        foregroundColor:
+                            user.isPlus ? Colors.white : DreamColors.violetDeep,
+                        shape: const StadiumBorder(),
+                        elevation: 0,
+                      ),
+                      child: Text(
+                        user.isPlus ? 'Đã kích hoạt Plus ✓' : 'Khám phá Plus →',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
                     ),
-                    child: Text(
-                      user.isPlus ? 'Đã kích hoạt Plus ✓' : 'Khám phá Plus →',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 20),
             ProfileVisibilityTracksCard(
               controller: controller,
@@ -518,6 +521,24 @@ class ProfileScreen extends StatelessWidget {
                         context,
                         appUrl: controller.api.baseUrl,
                       ),
+                    ),
+                    Divider(height: 1, color: p.border),
+                  ],
+                  if (user.isAdmin && controller.publicConfig.adminDashboardEnabled) ...[
+                    _SettingRow(
+                      key: const Key('profile_admin_panel_row'),
+                      icon: Icons.admin_panel_settings_rounded,
+                      title: 'Admin Dashboard • Thống kê & MoMo',
+                      trailingText: 'Admin',
+                      highlight: true,
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                AdminPanelScreen(controller: controller),
+                          ),
+                        );
+                      },
                     ),
                     Divider(height: 1, color: p.border),
                   ],

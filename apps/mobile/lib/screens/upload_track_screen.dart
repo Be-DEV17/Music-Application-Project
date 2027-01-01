@@ -125,8 +125,7 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isPlus = widget.controller.user?.isPlus ?? false;
-    final maxLabel = isPlus ? '100 MB (Dream.plus)' : '50 MB (Free)';
+    const maxLabel = '100 MB';
     final p = context.dream;
 
     return Scaffold(
@@ -155,19 +154,20 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: DreamColors.darkCard,
-                      borderRadius: BorderRadius.circular(22),
+                      gradient: DreamColors.violetHeroGradient,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                     ),
                     child: Column(
                       children: [
                         Container(
                           width: 56,
                           height: 56,
-                          decoration: const BoxDecoration(
-                            color: DreamColors.lime,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.upload_file_rounded, color: DreamColors.ink, size: 28),
+                          child: const Icon(Icons.upload_file_rounded, color: Colors.white, size: 28),
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -369,8 +369,8 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                     key: const Key('submit_upload_track_btn'),
                     onPressed: widget.controller.isUploading ? null : _submitUpload,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: DreamColors.lime,
-                      foregroundColor: DreamColors.ink,
+                      backgroundColor: DreamColors.violet,
+                      foregroundColor: Colors.white,
                       shape: const StadiumBorder(),
                       elevation: 0,
                     ),

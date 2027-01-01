@@ -14,6 +14,8 @@ class UserProfile {
     required this.sleepTimerMinutes,
     this.wifiOnlyDownload = true,
     this.normalizeVolume = true,
+    this.role = 'user',
+    this.emailVerified = false,
   });
 
   final String id;
@@ -29,6 +31,10 @@ class UserProfile {
   final int sleepTimerMinutes;
   final bool wifiOnlyDownload;
   final bool normalizeVolume;
+  final String role;
+  final bool emailVerified;
+
+  bool get isAdmin => role == 'admin';
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -36,6 +42,9 @@ class UserProfile {
         'handle': handle,
         'displayName': displayName,
         'avatarUrl': avatarUrl,
+        'role': role,
+        'isAdmin': isAdmin,
+        'emailVerified': emailVerified,
         'stats': {
           'playlistCount': playlistCount,
           'likedTrackCount': likedTrackCount,
@@ -639,6 +648,14 @@ class PaymentOrder {
     required this.status,
     required this.expiresAt,
     this.paidAt,
+    this.proofReference = '',
+    this.proofNote = '',
+    this.proofImagePath = '',
+    this.reviewedBy = '',
+    this.reviewedAt,
+    this.reviewNote = '',
+    this.userEmail = '',
+    this.userDisplayName = '',
   });
 
   final String id;
@@ -655,10 +672,31 @@ class PaymentOrder {
   final String status;
   final String expiresAt;
   final String? paidAt;
+  final String proofReference;
+  final String proofNote;
+  final String proofImagePath;
+  final String reviewedBy;
+  final String? reviewedAt;
+  final String reviewNote;
+  final String userEmail;
+  final String userDisplayName;
 
   PaymentOrder copyWith({
     String? status,
     String? paidAt,
+    String? proofReference,
+    String? proofNote,
+    String? proofImagePath,
+    String? reviewedBy,
+    String? reviewedAt,
+    String? reviewNote,
+    String? userEmail,
+    String? userDisplayName,
+    String? qrPayload,
+    String? bankName,
+    String? accountNumber,
+    String? accountName,
+    String? transferContent,
   }) =>
       PaymentOrder(
         id: id,
@@ -667,17 +705,25 @@ class PaymentOrder {
         planName: planName,
         amountVnd: amountVnd,
         paymentMethod: paymentMethod,
-        qrPayload: qrPayload,
-        bankName: bankName,
-        accountNumber: accountNumber,
-        accountName: accountName,
-        transferContent: transferContent,
+        qrPayload: qrPayload ?? this.qrPayload,
+        bankName: bankName ?? this.bankName,
+        accountNumber: accountNumber ?? this.accountNumber,
+        accountName: accountName ?? this.accountName,
+        transferContent: transferContent ?? this.transferContent,
         status: status ?? this.status,
         expiresAt: expiresAt,
         paidAt: paidAt ?? this.paidAt,
+        proofReference: proofReference ?? this.proofReference,
+        proofNote: proofNote ?? this.proofNote,
+        proofImagePath: proofImagePath ?? this.proofImagePath,
+        reviewedBy: reviewedBy ?? this.reviewedBy,
+        reviewedAt: reviewedAt ?? this.reviewedAt,
+        reviewNote: reviewNote ?? this.reviewNote,
+        userEmail: userEmail ?? this.userEmail,
+        userDisplayName: userDisplayName ?? this.userDisplayName,
       );
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({String? origin}) => {
         'id': id,
         'userId': userId,
         'planCode': planCode,
@@ -692,6 +738,66 @@ class PaymentOrder {
         'status': status,
         'expiresAt': expiresAt,
         'paidAt': paidAt,
+        'proofReference': proofReference,
+        'proofNote': proofNote,
+        'hasProofImage': proofImagePath.isNotEmpty,
+        'proofImageUrl': (proofImagePath.isNotEmpty && origin != null)
+            ? '$origin/api/v1/subscriptions/qr-orders/$id/proof'
+            : '',
+        'reviewedBy': reviewedBy,
+        'reviewedAt': reviewedAt,
+        'reviewNote': reviewNote,
+        if (userEmail.isNotEmpty) 'userEmail': userEmail,
+        if (userDisplayName.isNotEmpty) 'userDisplayName': userDisplayName,
+      };
+}
+
+class MomoPaymentConfig {
+  const MomoPaymentConfig({
+    this.mode = 'personal_qr',
+    this.walletName = 'DREAM MUSIC',
+    this.walletPhone = '0900000000',
+    this.instructions =
+        'Mở ứng dụng MoMo -> Quét mã QR -> Nhập đúng số tiền và nội dung chuyển khoản -> Bấm "Tôi đã chuyển khoản".',
+    this.hasCustomQrImage = false,
+    this.updatedAt = '',
+  });
+
+  final String mode; // 'personal_qr' | 'business_ipn'
+  final String walletName;
+  final String walletPhone;
+  final String instructions;
+  final bool hasCustomQrImage;
+  final String updatedAt;
+
+  MomoPaymentConfig copyWith({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+    bool? hasCustomQrImage,
+    String? updatedAt,
+  }) =>
+      MomoPaymentConfig(
+        mode: mode ?? this.mode,
+        walletName: walletName ?? this.walletName,
+        walletPhone: walletPhone ?? this.walletPhone,
+        instructions: instructions ?? this.instructions,
+        hasCustomQrImage: hasCustomQrImage ?? this.hasCustomQrImage,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+
+  Map<String, dynamic> toJson({required String origin, bool hasQrImage = false}) => {
+        'mode': mode,
+        'walletName': walletName,
+        'walletPhone': walletPhone,
+        'instructions': instructions,
+        'hasCustomQrImage': hasCustomQrImage,
+        'hasQrImage': hasCustomQrImage || hasQrImage,
+        'qrImageUrl': (hasCustomQrImage || hasQrImage)
+            ? '$origin/api/v1/subscriptions/momo-qr${updatedAt.isNotEmpty ? '?v=${Uri.encodeComponent(updatedAt)}' : ''}'
+            : '',
+        'updatedAt': updatedAt,
       };
 }
 
@@ -794,6 +900,7 @@ class ListeningRoom {
     required this.messages,
     this.availableTracks = const [],
     this.isJoined = false,
+    this.allowMemberControl = false,
   });
 
   final String id;
@@ -811,6 +918,7 @@ class ListeningRoom {
   final List<ListeningRoomMessage> messages;
   final List<TrackItem> availableTracks;
   final bool isJoined;
+  final bool allowMemberControl;
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
         'id': id,
@@ -820,6 +928,7 @@ class ListeningRoom {
         'hostDisplayName': hostDisplayName,
         'isActive': isActive,
         'isJoined': isJoined,
+        'allowMemberControl': allowMemberControl,
         'isPlaying': isPlaying,
         'positionMs': positionMs,
         'updatedAt': updatedAt,
@@ -995,5 +1104,83 @@ class UserWallpapersPayload {
   Map<String, dynamic> toJson({required String origin}) => {
         'settings': settings.toJson(),
         'items': items.map((w) => w.toJson(origin: origin)).toList(),
+      };
+}
+
+class AdminDashboardStats {
+  const AdminDashboardStats({
+    required this.totalTracks,
+    required this.uploadedTracksCount,
+    required this.publicUploadedTracksCount,
+    required this.privateUploadedTracksCount,
+    required this.externalTracksCount,
+    required this.tracksBySource,
+    required this.tracksByGenre,
+    required this.totalUsers,
+    required this.plusUsers,
+    required this.verifiedUsers,
+    required this.adminUsers,
+    required this.totalPlaylists,
+    required this.activeRoomsCount,
+    required this.pendingPaymentOrdersCount,
+    required this.paidOrdersCount,
+    required this.totalRevenueVnd,
+    required this.totalReportsCount,
+    required this.totalAudioBytes,
+    required this.totalWallpaperBytes,
+    required this.totalPlays,
+    required this.totalDownloads,
+    required this.recentUploadedTracks,
+    this.activeWsConnections = 0,
+  });
+
+  final int totalTracks;
+  final int uploadedTracksCount;
+  final int publicUploadedTracksCount;
+  final int privateUploadedTracksCount;
+  final int externalTracksCount;
+  final Map<String, int> tracksBySource;
+  final Map<String, int> tracksByGenre;
+  final int totalUsers;
+  final int plusUsers;
+  final int verifiedUsers;
+  final int adminUsers;
+  final int totalPlaylists;
+  final int activeRoomsCount;
+  final int pendingPaymentOrdersCount;
+  final int paidOrdersCount;
+  final int totalRevenueVnd;
+  final int totalReportsCount;
+  final int totalAudioBytes;
+  final int totalWallpaperBytes;
+  final int totalPlays;
+  final int totalDownloads;
+  final List<TrackItem> recentUploadedTracks;
+  final int activeWsConnections;
+
+  Map<String, dynamic> toJson({int? activeWsConnectionsOverride}) => {
+        'totalTracks': totalTracks,
+        'uploadedTracksCount': uploadedTracksCount,
+        'publicUploadedTracksCount': publicUploadedTracksCount,
+        'privateUploadedTracksCount': privateUploadedTracksCount,
+        'externalTracksCount': externalTracksCount,
+        'tracksBySource': tracksBySource,
+        'tracksByGenre': tracksByGenre,
+        'totalUsers': totalUsers,
+        'plusUsers': plusUsers,
+        'verifiedUsers': verifiedUsers,
+        'adminUsers': adminUsers,
+        'totalPlaylists': totalPlaylists,
+        'activeRoomsCount': activeRoomsCount,
+        'activeWsConnections': activeWsConnectionsOverride ?? activeWsConnections,
+        'pendingPaymentOrdersCount': pendingPaymentOrdersCount,
+        'paidOrdersCount': paidOrdersCount,
+        'totalRevenueVnd': totalRevenueVnd,
+        'totalReportsCount': totalReportsCount,
+        'totalAudioBytes': totalAudioBytes,
+        'totalWallpaperBytes': totalWallpaperBytes,
+        'totalPlays': totalPlays,
+        'totalDownloads': totalDownloads,
+        'recentUploadedTracks': recentUploadedTracks.map((t) => t.toJson()).toList(),
       };
 }

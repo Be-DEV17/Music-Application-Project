@@ -30,8 +30,29 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   void initState() {
     super.initState();
+    widget.controller.loadPublicConfig();
     if (kIsWeb) {
       _loadAndroidApkInfo();
+      _checkGoogleOAuthCallbackFragment();
+    }
+  }
+
+  Future<void> _checkGoogleOAuthCallbackFragment() async {
+    final frag = Uri.base.fragment;
+    if (!frag.contains('google_access=')) return;
+    final params = Uri.splitQueryString(frag);
+    final access = (params['google_access'] ?? '').trim();
+    final refresh = (params['google_refresh'] ?? '').trim();
+    if (access.isEmpty || refresh.isEmpty) return;
+    try {
+      await widget.controller.completeGoogleOAuthTokens(
+        accessToken: access,
+        refreshToken: refresh,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _localError = 'Đăng nhập Google thất bại: $e');
+      }
     }
   }
 
@@ -90,6 +111,79 @@ class _AuthScreenState extends State<AuthScreen> {
       await widget.controller.loginWithEmail('minhanh@dreammusic.app', 'dream2026');
     } catch (e) {
       if (mounted) setState(() => _localError = e.toString());
+    }
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final successMessage = await showDialog<String>(
+      context: context,
+      builder: (_) => _ForgotPasswordDialog(
+        initialEmail: _emailCtrl.text.trim(),
+        controller: widget.controller,
+      ),
+    );
+    if (successMessage != null && successMessage.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(successMessage)),
+      );
+    }
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    final cfg = widget.controller.publicConfig;
+    if (kIsWeb && cfg.googleOAuthRedirectEnabled) {
+      final frontendOrigin = Uri.base.origin;
+      final startUrl = widget.controller.api.googleOAuthStartUrl(
+        frontendRedirect: frontendOrigin,
+      );
+      await openExternalDownloadUrl(startUrl);
+      return;
+    }
+    if (!cfg.googleAuthEnabled && !cfg.googleOAuthRedirectEnabled) {
+      final callbackUrl = '${widget.controller.api.baseUrl}/api/v1/auth/google/callback';
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Kích hoạt Đăng nhập Google Email'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Máy chủ đã tích hợp sẵn Google OAuth 2.0. Để đăng nhập bằng tài khoản Google thật, hãy thêm 2 khóa từ Google Cloud Console vào file .env rồi khởi động lại server:',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              SelectableText(
+                'GOOGLE_CLIENT_ID=<your-client-id>\n'
+                'GOOGLE_CLIENT_SECRET=<your-client-secret>\n\n'
+                'Authorized Redirect URI:\n$callbackUrl',
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Đã hiểu'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final idToken = await showDialog<String>(
+      context: context,
+      builder: (_) => const _GoogleTokenDialog(),
+    );
+    if (idToken == null || idToken.isEmpty) return;
+    setState(() => _localError = null);
+    try {
+      await widget.controller.loginWithGoogleIdToken(idToken);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _localError = e.toString().replaceFirst('DreamApiException', '').trim());
+      }
     }
   }
 
@@ -269,6 +363,26 @@ class _AuthScreenState extends State<AuthScreen> {
                         hint: 'Ít nhất 6 ký tự',
                         obscure: true,
                       ),
+                      if (!_isRegisterMode)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            key: const Key('auth_forgot_password_btn'),
+                            onPressed: busy ? null : _showForgotPasswordDialog,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            child: Text(
+                              'Quên mật khẩu?',
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_localError != null) ...[
                         const SizedBox(height: 12),
                         Text(
@@ -279,7 +393,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 16),
                       SizedBox(
                         width: double.infinity,
                         height: 50,
@@ -320,20 +434,41 @@ class _AuthScreenState extends State<AuthScreen> {
                       SizedBox(
                         width: double.infinity,
                         height: 46,
-                        child: FilledButton.tonal(
-                          key: const Key('auth_demo_login_btn'),
-                          onPressed: busy ? null : _loginDemo,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: p.accentSoft,
-                            foregroundColor: p.accentSoftInk,
+                        child: OutlinedButton.icon(
+                          key: const Key('auth_google_login_btn'),
+                          onPressed: busy ? null : _handleGoogleLogin,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: p.ink,
+                            side: BorderSide(color: p.border),
                             shape: const StadiumBorder(),
                           ),
-                          child: const Text(
-                            'Vào nhanh tài khoản Minh Anh',
+                          icon: const Icon(Icons.g_mobiledata_rounded, size: 26),
+                          label: const Text(
+                            'Đăng nhập bằng Google Email',
                             style: TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
                       ),
+                      if (widget.controller.publicConfig.demoLoginEnabled) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: FilledButton.tonal(
+                            key: const Key('auth_demo_login_btn'),
+                            onPressed: busy ? null : _loginDemo,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: p.accentSoft,
+                              foregroundColor: p.accentSoftInk,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text(
+                              'Vào nhanh tài khoản Minh Anh',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       Center(
                         child: TextButton.icon(
@@ -414,6 +549,218 @@ class _AuthScreenState extends State<AuthScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ForgotPasswordDialog extends StatefulWidget {
+  const _ForgotPasswordDialog({
+    required this.initialEmail,
+    required this.controller,
+  });
+
+  final String initialEmail;
+  final DreamAppController controller;
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  late final TextEditingController _emailCtrl;
+  final TextEditingController _otpCtrl = TextEditingController();
+  final TextEditingController _newPassCtrl = TextEditingController();
+  bool _otpSent = false;
+  bool _busy = false;
+  String? _feedback;
+  bool _isError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _otpCtrl.dispose();
+    _newPassCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendOtp() async {
+    setState(() {
+      _busy = true;
+      _feedback = null;
+    });
+    try {
+      final msg = await widget.controller.requestPasswordResetOtp(_emailCtrl.text.trim());
+      if (!mounted) return;
+      setState(() {
+        _otpSent = true;
+        _isError = false;
+        _feedback = msg;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _feedback = e.toString();
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmReset() async {
+    setState(() {
+      _busy = true;
+      _feedback = null;
+    });
+    try {
+      final msg = await widget.controller.confirmPasswordResetOtp(
+        email: _emailCtrl.text.trim(),
+        otp: _otpCtrl.text.trim(),
+        newPassword: _newPassCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(msg);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _feedback = e.toString();
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Quên mật khẩu (OTP Email)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const Key('forgot_email_input'),
+              controller: _emailCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Email đã đăng ký',
+                hintText: 'you@dreammusic.app',
+              ),
+            ),
+            if (_otpSent) ...[
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('forgot_otp_input'),
+                controller: _otpCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: 'Mã OTP 6 số',
+                  hintText: '123456',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('forgot_new_password_input'),
+                controller: _newPassCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Mật khẩu mới (>= 6 ký tự)',
+                ),
+              ),
+            ],
+            if (_feedback != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _feedback!,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: _isError ? Colors.redAccent : Colors.green,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Đóng'),
+        ),
+        if (!_otpSent)
+          FilledButton(
+            key: const Key('forgot_send_otp_btn'),
+            onPressed: _busy ? null : _sendOtp,
+            child: const Text('Gửi mã OTP'),
+          )
+        else
+          FilledButton(
+            key: const Key('forgot_reset_confirm_btn'),
+            onPressed: _busy ? null : _confirmReset,
+            child: const Text('Đặt lại mật khẩu'),
+          ),
+      ],
+    );
+  }
+}
+
+class _GoogleTokenDialog extends StatefulWidget {
+  const _GoogleTokenDialog();
+
+  @override
+  State<_GoogleTokenDialog> createState() => _GoogleTokenDialogState();
+}
+
+class _GoogleTokenDialogState extends State<_GoogleTokenDialog> {
+  final TextEditingController _tokenCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _tokenCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Đăng nhập bằng Google'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Dán Google ID Token từ phiên Google Sign-In để xác thực trực tiếp với máy chủ Dream Music.',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('google_id_token_input'),
+            controller: _tokenCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Google ID Token',
+              hintText: 'eyJhbGciOiJSUzI1NiIs...',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          key: const Key('google_id_token_submit_btn'),
+          onPressed: () => Navigator.of(context).pop(_tokenCtrl.text.trim()),
+          child: const Text('Tiếp tục'),
+        ),
+      ],
     );
   }
 }

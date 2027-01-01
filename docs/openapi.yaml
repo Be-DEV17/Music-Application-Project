@@ -1,0 +1,347 @@
+openapi: 3.0.3
+info:
+  title: Dream Music Streaming & Social API
+  version: 2.0.0
+  description: |
+    Production-grade REST & WebSocket API for **Dream Music** (Personalized Edition).
+    Built with Dart Shelf, PostgreSQL 16 (`unaccent` + `pg_trgm` GIN search), PBKDF2-HMAC-SHA256 Auth,
+    Google Email OAuth 2.0, Dual Storage (Local / Cloudflare R2 / AWS S3 SigV4), FFmpeg `-14 LUFS`
+    multi-bitrate background transcoding, Real-Time WebSocket Listen Together Rooms, and Prometheus `/metrics`.
+servers:
+  - url: https://localhost
+    description: Local HTTPS Reverse Proxy (Caddy 2 Single-Origin)
+  - url: http://127.0.0.1:8080
+    description: Standalone Local Dart API Server
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ApiEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          nullable: true
+        error:
+          type: object
+          nullable: true
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+    Track:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        artistName: { type: string }
+        albumTitle: { type: string }
+        durationMs: { type: integer }
+        visibility: { type: string, enum: [public, private] }
+        genreSlug: { type: string }
+        sourceType: { type: string, enum: [upload, audius, deezer, itunes, jamendo, spotify] }
+        coverUrl: { type: string }
+        externalStreamUrl: { type: string }
+    ListeningRoom:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        hostUserId: { type: string }
+        allowMemberControl: { type: boolean }
+        isPlaying: { type: boolean }
+        positionMs: { type: integer }
+        memberCount: { type: integer }
+
+paths:
+  /health:
+    get:
+      summary: Liveness & readiness probe
+      tags: [Observability]
+      responses:
+        '200': { description: Service healthy }
+  /metrics:
+    get:
+      summary: Prometheus 0.0.4 exposition metrics (HTTP counters, latency histograms, active WebSockets, transcode jobs)
+      tags: [Observability]
+      responses:
+        '200':
+          description: Prometheus text metrics
+          content:
+            text/plain: {}
+  /api/v1/config/public:
+    get:
+      summary: Public runtime capabilities & feature flags (Google OAuth, demo login, billing/admin visibility)
+      tags: [System]
+      responses:
+        '200': { description: Public runtime config }
+
+  /api/v1/auth/register:
+    post:
+      summary: Register account with PBKDF2-HMAC-SHA256 password hash and rotating DB session
+      tags: [Auth]
+      responses:
+        '201': { description: Registered + access & refresh JWTs }
+        '409': { description: Email or handle already exists }
+        '429': { description: Rate limited }
+  /api/v1/auth/login:
+    post:
+      summary: Login with email & password (transparently upgrades legacy SHA-256 hashes to PBKDF2)
+      tags: [Auth]
+      responses:
+        '200': { description: Authenticated + access & refresh JWTs }
+        '401': { description: Invalid credentials }
+        '429': { description: Rate limited }
+  /api/v1/auth/google:
+    post:
+      summary: Sign in with Google Email ID Token (server-side aud/exp/email_verified validation)
+      tags: [Auth]
+      responses:
+        '200': { description: Authenticated Google account }
+  /api/v1/auth/google/start:
+    get:
+      summary: Start Google Email OAuth 2.0 Authorization Code flow with one-time CSRF state
+      tags: [Auth]
+      parameters:
+        - in: query
+          name: redirect
+          schema: { type: string }
+        - in: query
+          name: format
+          schema: { type: string, enum: [redirect, json] }
+      responses:
+        '302': { description: Redirect to Google Consent Screen }
+  /api/v1/auth/google/callback:
+    get:
+      summary: Google OAuth 2.0 callback verifying CSRF state, exchanging authorization code, and issuing Dream JWTs
+      tags: [Auth]
+      parameters:
+        - in: query
+          name: code
+          required: true
+          schema: { type: string }
+        - in: query
+          name: state
+          required: true
+          schema: { type: string }
+      responses:
+        '302': { description: Redirect back to client with JWT fragment }
+  /api/v1/auth/forgot-password:
+    post:
+      summary: Request 6-digit password reset OTP (10 min TTL)
+      tags: [Auth]
+      responses:
+        '200': { description: Non-enumerating confirmation }
+  /api/v1/auth/reset-password:
+    post:
+      summary: Consume 6-digit OTP, set PBKDF2 password, and revoke all existing device sessions
+      tags: [Auth]
+      responses:
+        '200': { description: Password reset complete }
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate refresh token and mint fresh access + refresh JWT pair
+      tags: [Auth]
+      responses:
+        '200': { description: Rotated tokens }
+  /api/v1/auth/sessions:
+    get:
+      summary: List active device sessions stored in PostgreSQL
+      security: [{ BearerAuth: [] }]
+      tags: [Auth]
+      responses:
+        '200': { description: Active sessions }
+    delete:
+      summary: Revoke all device sessions for current user
+      security: [{ BearerAuth: [] }]
+      tags: [Auth]
+      responses:
+        '200': { description: All sessions revoked }
+
+  /api/v1/discover:
+    get:
+      summary: Personalized Discover feed (Scoring v2, artist diversification, 20s TTL cache)
+      security: [{ BearerAuth: [] }]
+      tags: [Discover & Search]
+      parameters:
+        - in: query
+          name: mood
+          schema: { type: string, default: for_you }
+      responses:
+        '200': { description: Discover payload }
+  /api/v1/search:
+    get:
+      summary: Unified search across uploaded tracks, PostgreSQL unaccent/pg_trgm index, Audius, Deezer/iTunes, Jamendo
+      tags: [Discover & Search]
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Ranked unified search results }
+
+  /api/v1/tracks/upload:
+    post:
+      summary: Upload audio file (up to 100MB), parse embedded ID3/MP4 cover & lyrics, enqueue async FFmpeg transcode
+      security: [{ BearerAuth: [] }]
+      tags: [Tracks & Streaming]
+      responses:
+        '201': { description: Uploaded track metadata }
+  /api/v1/tracks/{trackId}:
+    get:
+      summary: Get track details
+      tags: [Tracks & Streaming]
+      parameters: [{ in: path, name: trackId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Track details }
+    patch:
+      summary: Update track metadata, visibility (public/private), or synced LRC lyrics
+      security: [{ BearerAuth: [] }]
+      tags: [Tracks & Streaming]
+      parameters: [{ in: path, name: trackId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated track }
+    delete:
+      summary: Delete track, primary audio file, and all FFmpeg transcoded variants
+      security: [{ BearerAuth: [] }]
+      tags: [Tracks & Streaming]
+      parameters: [{ in: path, name: trackId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Deleted }
+  /api/v1/tracks/{trackId}/stream:
+    get:
+      summary: Resolve adaptive stream URL (S3/R2 SigV4 Presigned URL when STORAGE_DRIVER=s3, or Byte-Range 206 endpoint)
+      security: [{ BearerAuth: [] }]
+      tags: [Tracks & Streaming]
+      parameters:
+        - { in: path, name: trackId, required: true, schema: { type: string } }
+        - { in: query, name: quality, schema: { type: string, enum: [auto, standard, high, lossless] } }
+      responses:
+        '200': { description: Stream URL & granted quality }
+  /api/v1/tracks/{trackId}/audio:
+    get:
+      summary: Stream audio with HTTP 206 Partial Content Range support and FFmpeg quality variant routing
+      tags: [Tracks & Streaming]
+      parameters:
+        - { in: path, name: trackId, required: true, schema: { type: string } }
+        - { in: query, name: quality, schema: { type: string } }
+        - { in: header, name: Range, schema: { type: string, example: bytes=0-2097151 } }
+      responses:
+        '206': { description: Partial audio stream }
+  /api/v1/tracks/{trackId}/lyrics:
+    get:
+      summary: Get synced karaoke lyrics from DB cache or auto-resolve via free zero-key LRCLIB API
+      tags: [Tracks & Streaming]
+      parameters:
+        - { in: path, name: trackId, required: true, schema: { type: string } }
+        - { in: query, name: title, schema: { type: string } }
+        - { in: query, name: artist, schema: { type: string } }
+        - { in: query, name: durationMs, schema: { type: integer } }
+        - { in: query, name: refresh, schema: { type: boolean } }
+      responses:
+        '200': { description: Synced lyric lines with source metadata }
+    put:
+      summary: Save or import custom LRC / plain lyrics for a track
+      security: [{ BearerAuth: [] }]
+      tags: [Tracks & Streaming]
+      parameters: [{ in: path, name: trackId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Saved synced lyrics }
+    delete:
+      summary: Delete saved lyrics for a track
+      security: [{ BearerAuth: [] }]
+      tags: [Tracks & Streaming]
+      parameters: [{ in: path, name: trackId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Deleted lyrics }
+
+  /api/v1/users/me/insights:
+    get:
+      summary: Dream Wrapped personal listening insights (minutes, top genre, peak hour, top artists/tracks)
+      security: [{ BearerAuth: [] }]
+      tags: [Personalization]
+      responses:
+        '200': { description: Personal insights }
+  /api/v1/playlists/{playlistId}/tracks/reorder:
+    put:
+      summary: Atomically reorder tracks inside a user-owned playlist
+      security: [{ BearerAuth: [] }]
+      tags: [Library & Playlists]
+      parameters:
+        - { in: path, name: playlistId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [trackIds]
+              properties:
+                trackIds:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200': { description: Updated playlist with new track order }
+        '403': { description: Forbidden (not playlist owner) }
+  /api/v1/users/me/wallpapers:
+    get:
+      summary: List user custom image/60fps video wallpapers & ATK glass settings
+      security: [{ BearerAuth: [] }]
+      tags: [Personalization]
+      responses:
+        '200': { description: Wallpapers payload }
+    post:
+      summary: Upload image or 60fps MP4 wallpaper (up to 45MB) synced across devices
+      security: [{ BearerAuth: [] }]
+      tags: [Personalization]
+      responses:
+        '201': { description: Created wallpaper }
+
+  /api/v1/rooms:
+    get:
+      summary: List active Listen Together rooms
+      security: [{ BearerAuth: [] }]
+      tags: [Listen Together]
+      responses:
+        '200': { description: Active rooms }
+    post:
+      summary: Create a Listen Together room
+      security: [{ BearerAuth: [] }]
+      tags: [Listen Together]
+      responses:
+        '201': { description: Created room }
+  /api/v1/rooms/{roomId}:
+    patch:
+      summary: Update room name, collaborative playback control (`allowMemberControl`), or transfer host
+      security: [{ BearerAuth: [] }]
+      tags: [Listen Together]
+      parameters: [{ in: path, name: roomId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated room (broadcasts room.updated via WebSocket) }
+    delete:
+      summary: Close & delete room (broadcasts room.closed via WebSocket)
+      security: [{ BearerAuth: [] }]
+      tags: [Listen Together]
+      parameters: [{ in: path, name: roomId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Closed }
+  /ws/rooms/{roomId}:
+    get:
+      summary: Real-time WebSocket channel synchronizing playback, queue, chat, and clock-drift timestamps (< 150ms)
+      tags: [Listen Together]
+      parameters:
+        - { in: path, name: roomId, required: true, schema: { type: string } }
+        - { in: query, name: token, required: true, schema: { type: string } }
+      responses:
+        '101': { description: Switching Protocols (WebSocket) }

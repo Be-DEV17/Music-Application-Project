@@ -258,6 +258,41 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
     );
   }
 
+  Future<void> _showRoomSettingsDialog(DreamListeningRoom room) async {
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _RoomSettingsDialog(
+        room: room,
+        currentUserId: controller.user?.id ?? '',
+      ),
+    );
+    if (result == null) return;
+    try {
+      if (result['action'] == 'delete') {
+        await controller.deleteActiveRoom();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Đã đóng và xóa phòng nghe chung.')),
+        );
+        return;
+      }
+      await controller.updateActiveRoom(
+        name: result['name'] as String?,
+        allowMemberControl: result['allowMemberControl'] as bool?,
+        newHostUserId: result['newHostUserId'] as String?,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Đã cập nhật cài đặt phòng ✓')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể cập nhật phòng: $e')),
+      );
+    }
+  }
+
   Future<void> _showShareRoomSheet(DreamListeningRoom room) async {
     final inviteMessage =
         'Tham gia phòng nghe "${room.name}" trên Dream Music với mã: ${room.code}';
@@ -823,6 +858,40 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                           ),
                         ),
                       ),
+                      Container(
+                        key: const Key('room_ws_status_badge'),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: controller.isRoomSocketConnected
+                              ? Colors.green.withValues(alpha: 0.18)
+                              : p.surfaceSoft,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          controller.isRoomSocketConnected ? '● Live WS' : 'HTTP Sync',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: controller.isRoomSocketConnected ? Colors.green : p.muted,
+                          ),
+                        ),
+                      ),
+                      if (room.allowMemberControl)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: p.accentSoft,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            'Cộng tác',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: p.accent,
+                            ),
+                          ),
+                        ),
                       Text(
                         '${room.members.length} thành viên • Host: ${room.hostDisplayName}',
                         style: TextStyle(fontSize: 12, color: p.muted),
@@ -832,6 +901,15 @@ class _ListenTogetherScreenState extends State<ListenTogetherScreen> {
                 ],
               ),
             ),
+            if (controller.user?.id == room.hostUserId)
+              IconButton(
+                key: const Key('room_settings_btn'),
+                tooltip: 'Cài đặt / Xóa phòng (Chủ phòng)',
+                onPressed: controller.isRoomBusy
+                    ? null
+                    : () => _showRoomSettingsDialog(room),
+                icon: Icon(Icons.settings_rounded, color: p.ink),
+              ),
             IconButton(
               key: const Key('sync_room_btn'),
               tooltip: 'Đồng bộ phát nhạc theo phòng',
@@ -1229,6 +1307,167 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
           key: const Key('create_room_confirm_btn'),
           onPressed: () => Navigator.of(context).pop(_nameCtrl.text.trim()),
           child: const Text('Tạo phòng'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RoomSettingsDialog extends StatefulWidget {
+  const _RoomSettingsDialog({
+    required this.room,
+    required this.currentUserId,
+  });
+
+  final DreamListeningRoom room;
+  final String currentUserId;
+
+  @override
+  State<_RoomSettingsDialog> createState() => _RoomSettingsDialogState();
+}
+
+class _RoomSettingsDialogState extends State<_RoomSettingsDialog> {
+  late final TextEditingController _nameCtrl;
+  late bool _allowMemberControl;
+  String? _newHostUserId;
+  bool _confirmingDelete = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.room.name);
+    _allowMemberControl = widget.room.allowMemberControl;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final otherMembers = widget.room.members
+        .where((m) => m.userId != widget.currentUserId)
+        .toList();
+
+    return AlertDialog(
+      title: const Text('Cài đặt phòng (Chủ phòng)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const Key('room_rename_input'),
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Tên phòng nghe chung',
+              ),
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              key: const Key('room_allow_member_control_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Mọi người cùng điều khiển phát'),
+              subtitle: const Text(
+                'Cho phép thành viên bấm Play/Pause/Tua như Spotify Jam',
+                style: TextStyle(fontSize: 12),
+              ),
+              value: _allowMemberControl,
+              onChanged: (v) => setState(() => _allowMemberControl = v),
+            ),
+            if (otherMembers.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String?>(
+                initialValue: _newHostUserId,
+                decoration: const InputDecoration(
+                  labelText: 'Chuyển quyền Chủ phòng (tùy chọn)',
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('Giữ nguyên chủ phòng hiện tại'),
+                  ),
+                  ...otherMembers.map(
+                    (m) => DropdownMenuItem<String?>(
+                      value: m.userId,
+                      child: Text('${m.displayName} (@${m.handle})'),
+                    ),
+                  ),
+                ],
+                onChanged: (val) => setState(() => _newHostUserId = val),
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (!_confirmingDelete)
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const Key('room_delete_btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                    side: const BorderSide(color: Colors.redAccent),
+                  ),
+                  onPressed: () => setState(() => _confirmingDelete = true),
+                  icon: const Icon(Icons.delete_forever_rounded, size: 18),
+                  label: const Text('Xóa / Đóng phòng vĩnh viễn'),
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Xác nhận đóng phòng? Toàn bộ thành viên sẽ bị ngắt kết nối.',
+                      style: TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(() => _confirmingDelete = false),
+                          child: const Text('Không'),
+                        ),
+                        FilledButton(
+                          key: const Key('room_confirm_delete_btn'),
+                          style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                          onPressed: () => Navigator.of(context).pop({'action': 'delete'}),
+                          child: const Text('Xác nhận xóa'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Đóng'),
+        ),
+        FilledButton(
+          key: const Key('room_settings_save_btn'),
+          onPressed: () => Navigator.of(context).pop({
+            'action': 'update',
+            'name': _nameCtrl.text.trim(),
+            'allowMemberControl': _allowMemberControl,
+            'newHostUserId': _newHostUserId,
+          }),
+          child: const Text('Lưu thay đổi'),
         ),
       ],
     );

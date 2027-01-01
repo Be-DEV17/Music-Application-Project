@@ -19,10 +19,21 @@ Future<void> playOrOpenTrack(
   bool openFullPlayer = false,
 }) async {
   if (track.isSpotifyTrack && track.externalStreamUrl.trim().isEmpty) {
+    if (controller.isPlaying) {
+      await controller.togglePlayPause();
+    }
+    if (!context.mounted) return;
     await showSpotifyPlayerSheet(context, track);
     return;
   }
-  await controller.playTrack(track, newQueue: newQueue);
+  final isSameTrack = controller.currentTrack?.id == track.id;
+  if (isSameTrack && !openFullPlayer) {
+    await controller.togglePlayPause();
+    return;
+  }
+  if (!isSameTrack) {
+    await controller.playTrack(track, newQueue: newQueue);
+  }
   if (openFullPlayer && context.mounted) {
     await showDreamFullPlayerSheet(context, controller);
   }
