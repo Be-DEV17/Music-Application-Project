@@ -34,8 +34,12 @@ dependencies:
   just_audio: ^0.9.46
   just_audio_background: ^0.0.1-beta.15
   audio_session: ^0.1.25
+  cached_network_image: ^3.4.1
   file_picker: ^10.3.3
   shared_preferences: ^2.3.4
+  path_provider: ^2.1.5
+  web_socket_channel: ^3.0.2
+  video_player: ^2.9.2
   web: ^1.1.0
   material_ui: ^1.1.0
 
@@ -64,6 +68,24 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/backgrounds/tipsy_goddess_static.jpg
+    - assets/backgrounds/tipsy_goddess.mp4
+
+  fonts:
+    - family: Lexend
+      fonts:
+        - asset: assets/fonts/Lexend-400.ttf
+          weight: 400
+        - asset: assets/fonts/Lexend-500.ttf
+          weight: 500
+        - asset: assets/fonts/Lexend-600.ttf
+          weight: 600
+        - asset: assets/fonts/Lexend-700.ttf
+          weight: 700
+        - asset: assets/fonts/Lexend-800.ttf
+          weight: 800
 
   # To add assets to your application, add an assets section, like this:
   # assets:

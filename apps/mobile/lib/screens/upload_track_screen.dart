@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../state/dream_app_controller.dart';
@@ -16,11 +17,14 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
   final _titleCtrl = TextEditingController();
   final _artistCtrl = TextEditingController();
   final _albumCtrl = TextEditingController(text: 'Tải lên cá nhân');
+  final _lyricsCtrl = TextEditingController();
 
   List<int>? _pickedBytes;
   String? _pickedFilename;
+  Uint8List? _coverBytes;
+  String? _coverFilename;
   String _genreSlug = 'indie-viet';
-  String _visibility = 'private';
+  String _visibility = 'public';
   String? _error;
 
   @override
@@ -34,6 +38,7 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
     _titleCtrl.dispose();
     _artistCtrl.dispose();
     _albumCtrl.dispose();
+    _lyricsCtrl.dispose();
     super.dispose();
   }
 
@@ -60,6 +65,27 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
     });
   }
 
+  Future<void> _pickCoverImage() async {
+    setState(() => _error = null);
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
+      withData: true,
+    );
+    if (res == null || res.files.isEmpty) return;
+    final picked = res.files.first;
+    final bytes = picked.bytes;
+    if (bytes == null || bytes.isEmpty) return;
+    if (bytes.length > 5 * 1024 * 1024) {
+      setState(() => _error = 'Ảnh bìa không được vượt quá 5 MB.');
+      return;
+    }
+    setState(() {
+      _coverBytes = bytes;
+      _coverFilename = picked.name;
+    });
+  }
+
   Future<void> _submitUpload() async {
     if (_pickedBytes == null || _pickedFilename == null) {
       setState(() => _error = 'Vui lòng chọn file nhạc (.mp3, .wav, .m4a, .flac, .ogg).');
@@ -77,6 +103,9 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
         albumTitle: _albumCtrl.text.trim().isEmpty ? 'Tải lên cá nhân' : _albumCtrl.text.trim(),
         genreSlug: _genreSlug,
         visibility: _visibility,
+        coverBytes: _coverBytes,
+        coverFilename: _coverFilename,
+        lyricsText: _lyricsCtrl.text.trim().isEmpty ? null : _lyricsCtrl.text.trim(),
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -96,8 +125,7 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isPlus = widget.controller.user?.isPlus ?? false;
-    final maxLabel = isPlus ? '100 MB (Dream.plus)' : '50 MB (Free)';
+    const maxLabel = '100 MB';
     final p = context.dream;
 
     return Scaffold(
@@ -126,19 +154,20 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: DreamColors.darkCard,
-                      borderRadius: BorderRadius.circular(22),
+                      gradient: DreamColors.violetHeroGradient,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                     ),
                     child: Column(
                       children: [
                         Container(
                           width: 56,
                           height: 56,
-                          decoration: const BoxDecoration(
-                            color: DreamColors.lime,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.upload_file_rounded, color: DreamColors.ink, size: 28),
+                          child: const Icon(Icons.upload_file_rounded, color: Colors.white, size: 28),
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -165,7 +194,61 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
+                // Optional Cover Art picker
+                InkWell(
+                  key: const Key('pick_cover_image_btn'),
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: widget.controller.isUploading ? null : _pickCoverImage,
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            width: 54,
+                            height: 54,
+                            color: p.surfaceSoft,
+                            child: _coverBytes != null
+                                ? Image.memory(_coverBytes!, fit: BoxFit.cover)
+                                : Icon(Icons.image_outlined, color: p.muted),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _coverFilename ?? 'Chọn ảnh bìa bài hát (tùy chọn)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: p.ink,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'JPG, PNG, WEBP tối đa 5 MB • Hiển thị trên Speed Dial',
+                                style: TextStyle(fontSize: 11.5, color: p.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.add_photo_alternate_outlined, color: p.ink),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
                 TextField(
                   key: const Key('upload_title_input'),
                   controller: _titleCtrl,
@@ -203,6 +286,21 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('upload_lyrics_input'),
+                  controller: _lyricsCtrl,
+                  maxLines: 4,
+                  style: TextStyle(color: p.ink, fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: 'Lời bài hát (tùy chọn • hỗ trợ .lrc [00:12] hoặc từng dòng)',
+                    alignLabelWithHint: true,
+                    labelStyle: TextStyle(color: p.muted, fontSize: 12.5),
+                    filled: true,
+                    fillColor: p.surface,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 Text(
                   'Thể loại',
@@ -234,21 +332,12 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  'Quyền hiển thị',
+                  'Quyền hiển thị (mặc định Công khai)',
                   style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.ink),
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    _VisibilityCard(
-                      key: const Key('visibility_private_btn'),
-                      title: 'Riêng tư (Private)',
-                      subtitle: 'Chỉ mình bạn nghe',
-                      icon: Icons.lock_outline_rounded,
-                      selected: _visibility == 'private',
-                      onTap: () => setState(() => _visibility = 'private'),
-                    ),
-                    const SizedBox(width: 10),
                     _VisibilityCard(
                       key: const Key('visibility_public_btn'),
                       title: 'Công khai (Public)',
@@ -256,6 +345,15 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                       icon: Icons.public_rounded,
                       selected: _visibility == 'public',
                       onTap: () => setState(() => _visibility = 'public'),
+                    ),
+                    const SizedBox(width: 10),
+                    _VisibilityCard(
+                      key: const Key('visibility_private_btn'),
+                      title: 'Riêng tư (Private)',
+                      subtitle: 'Chỉ mình bạn nghe',
+                      icon: Icons.lock_outline_rounded,
+                      selected: _visibility == 'private',
+                      onTap: () => setState(() => _visibility = 'private'),
                     ),
                   ],
                 ),
@@ -271,8 +369,8 @@ class _UploadTrackScreenState extends State<UploadTrackScreen> {
                     key: const Key('submit_upload_track_btn'),
                     onPressed: widget.controller.isUploading ? null : _submitUpload,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: DreamColors.lime,
-                      foregroundColor: DreamColors.ink,
+                      backgroundColor: DreamColors.violet,
+                      foregroundColor: Colors.white,
                       shape: const StadiumBorder(),
                       elevation: 0,
                     ),

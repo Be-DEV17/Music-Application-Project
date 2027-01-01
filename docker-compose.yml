@@ -13,7 +13,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dream -d dream_music"]
+      test: [ "CMD-SHELL", "pg_isready -U dream -d dream_music" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -28,18 +28,55 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      APP_ENV: "${APP_ENV:-development}"
       PORT: "8080"
       DB_DRIVER: "postgres"
       DATABASE_URL: "postgres://dream:dream_secret_password@postgres:5432/dream_music?sslmode=disable"
-      JWT_SECRET: "dream_dev_jwt_secret_2026"
+      JWT_SECRET: "${JWT_SECRET:-dream_dev_jwt_secret_2026}"
+      ENABLE_BILLING: "${ENABLE_BILLING:-false}"
+      ENABLE_ADMIN_DASHBOARD: "${ENABLE_ADMIN_DASHBOARD:-false}"
+      ENABLE_FFMPEG_TRANSCODE: "${ENABLE_FFMPEG_TRANSCODE:-true}"
+      STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_REGION: "${S3_REGION:-auto}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-}"
+      S3_PUBLIC_BASE_URL: "${S3_PUBLIC_BASE_URL:-}"
+      S3_PRESIGNED_STREAM: "${S3_PRESIGNED_STREAM:-true}"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-minhanh@dreammusic.app}"
+      ENABLE_MOCK_PAYMENT: "${ENABLE_MOCK_PAYMENT:-}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      GOOGLE_EXTRA_CLIENT_IDS: "${GOOGLE_EXTRA_CLIENT_IDS:-}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-Dream Music <noreply@dreammusic.app>}"
+      MOMO_MODE: "${MOMO_MODE:-personal_qr}"
+      MOMO_WALLET_NAME: "${MOMO_WALLET_NAME:-DREAM MUSIC}"
+      MOMO_WALLET_PHONE: "${MOMO_WALLET_PHONE:-0900000000}"
+      MOMO_INSTRUCTIONS: "${MOMO_INSTRUCTIONS:-}"
+      MOMO_QR_IMAGE_PATH: "${MOMO_QR_IMAGE_PATH:-}"
+      MOMO_PARTNER_CODE: "${MOMO_PARTNER_CODE:-}"
+      MOMO_ACCESS_KEY: "${MOMO_ACCESS_KEY:-}"
+      MOMO_SECRET_KEY: "${MOMO_SECRET_KEY:-}"
       STORAGE_DIR: "/app/storage/audio"
       JAMENDO_CLIENT_ID: "${JAMENDO_CLIENT_ID:-}"
+      SPOTIFY_CLIENT_ID: "${SPOTIFY_CLIENT_ID:-}"
+      SPOTIFY_CLIENT_SECRET: "${SPOTIFY_CLIENT_SECRET:-}"
+      SPOTIFY_MARKET: "${SPOTIFY_MARKET:-VN}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-*}"
+      TLS_CERT_PATH: "${TLS_CERT_PATH:-}"
+      TLS_KEY_PATH: "${TLS_KEY_PATH:-}"
+      RELEASES_DIR: "/app/storage/releases"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - audio_storage:/app/storage/audio
+      - ./dist:/app/storage/releases:ro
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      test: [ "CMD", "wget", "-qO-", "http://localhost:8080/health" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -48,14 +85,60 @@ services:
     build:
       context: .
       dockerfile: apps/mobile/Dockerfile
+      args:
+        API_BASE_URL: "${WEB_API_BASE_URL:-}"
     container_name: dream_flutter_web
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
+    expose:
+      - "80"
+
+  proxy:
+    image: caddy:2-alpine
+    container_name: dream_https_proxy
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_started
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:-localhost}"
+      CADDY_TLS_ARG: "${CADDY_TLS_ARG:-internal}"
     ports:
-      - "3000:80"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: dream_tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      proxy:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "--url", "http://proxy:8081"]
+
+  tunnel-named:
+    image: cloudflare/cloudflared:latest
+    container_name: dream_tunnel_named
+    profiles: ["tunnel-named"]
+    restart: unless-stopped
+    depends_on:
+      proxy:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
 
 volumes:
   postgres_data:
   audio_storage:
+  caddy_data:
+  caddy_config:

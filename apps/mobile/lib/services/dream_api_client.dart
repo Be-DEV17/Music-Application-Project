@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import '../models/dream_models.dart';
 
@@ -12,27 +13,210 @@ class DreamApiException implements Exception {
   String toString() => 'DreamApiException($statusCode): $message';
 }
 
-/// HTTP client connecting the Flutter app to the Dart Shelf backend server.
+/// HTTP/HTTPS client connecting the Flutter app to the Dart Shelf backend server.
 class DreamApiClient {
   DreamApiClient({
     String? baseUrl,
     http.Client? httpClient,
-  })  : baseUrl = baseUrl ??
-            const String.fromEnvironment(
-              'API_BASE_URL',
-              defaultValue: 'http://localhost:8080',
-            ),
+  })  : baseUrl = (baseUrl ?? _resolveDefaultBaseUrl()).trim().replaceAll(RegExp(r'/+$'), ''),
         _client = httpClient ?? http.Client();
+
+  static String _resolveDefaultBaseUrl() {
+    const envUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
+    if (envUrl.trim().isNotEmpty) {
+      return envUrl.trim();
+    }
+    if (kIsWeb &&
+        Uri.base.hasScheme &&
+        (Uri.base.scheme == 'https' || Uri.base.scheme == 'http')) {
+      return Uri.base.origin;
+    }
+    return 'http://localhost:8080';
+  }
+
+  /// Resolves relative `/api/...` URLs and upgrades same-host HTTP links to HTTPS
+  /// when the client is connected over HTTPS (prevents Mixed Content on legacy records).
+  String resolveMediaUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('/')) {
+      return '$baseUrl$trimmed';
+    }
+    if (baseUrl.startsWith('https://') && trimmed.startsWith('http://')) {
+      final parsedRaw = Uri.tryParse(trimmed);
+      final parsedBase = Uri.tryParse(baseUrl);
+      if (parsedRaw != null &&
+          parsedBase != null &&
+          parsedRaw.host == parsedBase.host) {
+        return parsedRaw
+            .replace(
+              scheme: 'https',
+              port: parsedBase.hasPort ? parsedBase.port : 443,
+            )
+            .toString();
+      }
+    }
+    return trimmed;
+  }
+
+  /// Returns true if [url] is plain HTTP targeting a public (non-local) host.
+  static bool isInsecurePublicHttp(String url) {
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null || parsed.scheme != 'http') return false;
+    final h = parsed.host.toLowerCase();
+    return h != 'localhost' &&
+        h != '127.0.0.1' &&
+        h != '10.0.2.2' &&
+        !h.startsWith('192.168.') &&
+        !h.startsWith('10.');
+  }
 
   String baseUrl;
   final http.Client _client;
   String? accessToken;
   String? refreshToken;
 
+  /// Normalizes user-entered server URLs (strips trailing slash, adds `https://` for bare domains).
+  static String normalizeServerUrl(String input) {
+    var cleaned = input.trim();
+    if (cleaned.isEmpty) return '';
+    if (!cleaned.startsWith('http://') && !cleaned.startsWith('https://')) {
+      final lower = cleaned.toLowerCase();
+      final isLocalPlain = lower.startsWith('localhost:') ||
+          lower.startsWith('127.0.0.1') ||
+          lower.startsWith('10.0.2.2') ||
+          lower.startsWith('192.168.');
+      cleaned = '${isLocalPlain ? 'http' : 'https'}://$cleaned';
+    }
+    return cleaned.replaceAll(RegExp(r'/+$'), '');
+  }
+
   void setBaseUrl(String nextUrl) {
-    final cleaned = nextUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleaned = normalizeServerUrl(nextUrl);
     if (cleaned.isNotEmpty) {
       baseUrl = cleaned;
+    }
+  }
+
+  /// Checks whether [candidateUrl]/health responds with valid Dream Music JSON.
+  Future<({bool ok, String normalizedUrl, String message})> checkServerHealth(
+    String candidateUrl,
+  ) async {
+    final normalized = normalizeServerUrl(candidateUrl);
+    if (normalized.isEmpty) {
+      return (ok: false, normalizedUrl: '', message: 'Vui lòng nhập địa chỉ máy chủ.');
+    }
+    final parsed = Uri.tryParse('$normalized/health');
+    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      return (
+        ok: false,
+        normalizedUrl: normalized,
+        message: 'Địa chỉ URL không hợp lệ.',
+      );
+    }
+    try {
+      final res = await _client.get(parsed).timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+          return (
+            ok: true,
+            normalizedUrl: normalized,
+            message: normalized.startsWith('https://')
+                ? 'Kết nối HTTPS thành công ✓'
+                : 'Kết nối máy chủ thành công ✓',
+          );
+        }
+      }
+      return (
+        ok: false,
+        normalizedUrl: normalized,
+        message: 'Máy chủ phản hồi lỗi (HTTP ${res.statusCode}).',
+      );
+    } catch (_) {
+      return (
+        ok: false,
+        normalizedUrl: normalized,
+        message: 'Không kết nối được tới $normalized. Kiểm tra lại link hoặc Tunnel.',
+      );
+    }
+  }
+
+  /// Fetches public runtime flags (demo login visibility, Google OAuth, MoMo mode).
+  Future<DreamPublicConfig> getPublicConfig() async {
+    try {
+      final res = await _client
+          .get(_uri('/api/v1/config/public'))
+          .timeout(const Duration(seconds: 5));
+      return DreamPublicConfig.fromJson(_unwrap(res));
+    } catch (_) {
+      return const DreamPublicConfig();
+    }
+  }
+
+  String googleOAuthStartUrl({String? frontendRedirect}) {
+    return _uri(
+      '/api/v1/auth/google/start',
+      (frontendRedirect != null && frontendRedirect.trim().isNotEmpty)
+          ? {'redirect': frontendRedirect.trim()}
+          : null,
+    ).toString();
+  }
+
+  Future<DreamUser> loginWithGoogle(String idToken) async {
+    final res = await _client.post(
+      _uri('/api/v1/auth/google'),
+      headers: _headers,
+      body: jsonEncode({'idToken': idToken}),
+    );
+    final data = _unwrap(res);
+    accessToken = data['accessToken'] as String?;
+    refreshToken = data['refreshToken'] as String?;
+    return DreamUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<String> forgotPassword(String email) async {
+    final res = await _client.post(
+      _uri('/api/v1/auth/forgot-password'),
+      headers: _headers,
+      body: jsonEncode({'email': email}),
+    );
+    final data = _unwrap(res);
+    return data['message'] as String? ?? 'Mã OTP đã được gửi.';
+  }
+
+  Future<String> resetPassword({
+    required String email,
+    required String otp,
+    required String newPassword,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/auth/reset-password'),
+      headers: _headers,
+      body: jsonEncode({
+        'email': email,
+        'otp': otp,
+        'newPassword': newPassword,
+      }),
+    );
+    final data = _unwrap(res);
+    return data['message'] as String? ?? 'Đã đặt lại mật khẩu thành công.';
+  }
+
+  /// Queries whether an Android APK release is hosted for wireless OTA download.
+  Future<({bool available, int sizeBytes, String downloadUrl})> getAndroidAppInfo() async {
+    try {
+      final res = await _client
+          .get(_uri('/api/v1/app/android-info'))
+          .timeout(const Duration(seconds: 5));
+      final data = _unwrap(res);
+      return (
+        available: data['available'] as bool? ?? false,
+        sizeBytes: (data['sizeBytes'] as num? ?? 0).toInt(),
+        downloadUrl: resolveMediaUrl(data['downloadUrl'] as String? ?? ''),
+      );
+    } catch (_) {
+      return (available: false, sizeBytes: 0, downloadUrl: '');
     }
   }
 
@@ -133,6 +317,14 @@ class DreamApiClient {
   Future<DreamUser> getProfile() async {
     final res = await _client.get(_uri('/api/v1/users/me'), headers: _headers);
     return DreamUser.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningInsights> getUserInsights({int days = 30}) async {
+    final res = await _client.get(
+      _uri('/api/v1/users/me/insights', {'days': '$days'}),
+      headers: _headers,
+    );
+    return DreamListeningInsights.fromJson(_unwrap(res));
   }
 
   Future<DreamUser> refreshSession() async {
@@ -253,11 +445,53 @@ class DreamApiClient {
     String trackId, {
     int playedMs = 12000,
     String source = 'discover',
+    bool skipped = false,
   }) async {
     final res = await _client.post(
       _uri('/api/v1/tracks/$trackId/play-events'),
       headers: _headers,
-      body: jsonEncode({'playedMs': playedMs, 'source': source}),
+      body: jsonEncode({
+        'playedMs': playedMs,
+        'source': source,
+        'skipped': skipped,
+      }),
+    );
+    _unwrap(res);
+  }
+
+  Future<List<DreamLyricLine>> updateTrackLyrics(
+    String trackId,
+    String lyricsText,
+  ) async {
+    final res = await _client.put(
+      _uri('/api/v1/tracks/$trackId/lyrics'),
+      headers: _headers,
+      body: jsonEncode({'lyricsText': lyricsText}),
+    );
+    final data = _unwrap(res);
+    return (data['lines'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamLyricLine.fromJson)
+        .toList();
+  }
+
+  Future<List<DreamTrack>> getTrackRadio(String trackId, {int limit = 15}) async {
+    final res = await _client.get(
+      _uri('/api/v1/tracks/$trackId/radio', {'limit': '$limit'}),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<void> reportTrack(String trackId, String reason) async {
+    final res = await _client.post(
+      _uri('/api/v1/tracks/$trackId/report'),
+      headers: _headers,
+      body: jsonEncode({'reason': reason}),
     );
     _unwrap(res);
   }
@@ -287,7 +521,15 @@ class DreamApiClient {
     _unwrap(res);
   }
 
-  Future<({List<DreamTrack> tracks, List<DreamPlaylist> playlists})> search(
+  Future<
+      ({
+        List<DreamTrack> tracks,
+        List<DreamPlaylist> playlists,
+        List<DreamTrack> chartTracks,
+        List<DreamTrack> audiusTracks,
+        List<DreamTrack> spotifyTracks,
+        List<DreamTrack> globalTracks,
+      })> search(
     String query,
   ) async {
     final res = await _client.get(
@@ -303,7 +545,30 @@ class DreamApiClient {
         .whereType<Map<String, dynamic>>()
         .map(DreamPlaylist.fromJson)
         .toList();
-    return (tracks: tracks, playlists: playlists);
+    final chartTracks = (data['chartTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final audiusTracks = (data['audiusTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final spotifyTracks = (data['spotifyTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    final globalTracks = (data['globalTracks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+    return (
+      tracks: tracks,
+      playlists: playlists,
+      chartTracks: chartTracks,
+      audiusTracks: audiusTracks,
+      spotifyTracks: spotifyTracks,
+      globalTracks: globalTracks,
+    );
   }
 
   Future<DreamTrack?> recognizeMelody({String? hint}) async {
@@ -326,6 +591,9 @@ class DreamApiClient {
     required String genreSlug,
     required String visibility,
     int durationMs = 180000,
+    List<int>? coverBytes,
+    String? coverFilename,
+    String? lyricsText,
   }) async {
     final req = http.MultipartRequest('POST', _uri('/api/v1/tracks/upload'));
     if (accessToken != null) {
@@ -337,9 +605,21 @@ class DreamApiClient {
     req.fields['genreSlug'] = genreSlug;
     req.fields['visibility'] = visibility;
     req.fields['durationMs'] = '$durationMs';
+    if (lyricsText != null && lyricsText.trim().isNotEmpty) {
+      req.fields['lyrics'] = lyricsText;
+    }
     req.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: filename),
     );
+    if (coverBytes != null && coverBytes.isNotEmpty) {
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'cover',
+          coverBytes,
+          filename: coverFilename ?? 'cover.jpg',
+        ),
+      );
+    }
 
     final streamed = await _client.send(req);
     final res = await http.Response.fromStream(streamed);
@@ -359,6 +639,8 @@ class DreamApiClient {
     String trackId, {
     String? title,
     String? artistName,
+    String? albumTitle,
+    String? genreSlug,
     String? visibility,
   }) async {
     final res = await _client.patch(
@@ -367,9 +649,28 @@ class DreamApiClient {
       body: jsonEncode({
         'title': ?title,
         'artistName': ?artistName,
+        'albumTitle': ?albumTitle,
+        'genreSlug': ?genreSlug,
         'visibility': ?visibility,
       }),
     );
+    return DreamTrack.fromJson(_unwrap(res));
+  }
+
+  Future<DreamTrack> uploadTrackCover(
+    String trackId, {
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    final req = http.MultipartRequest('POST', _uri('/api/v1/tracks/$trackId/cover'));
+    if (accessToken != null) {
+      req.headers['authorization'] = 'Bearer $accessToken';
+    }
+    req.files.add(
+      http.MultipartFile.fromBytes('cover', bytes, filename: filename),
+    );
+    final streamed = await _client.send(req);
+    final res = await http.Response.fromStream(streamed);
     return DreamTrack.fromJson(_unwrap(res));
   }
 
@@ -381,9 +682,18 @@ class DreamApiClient {
     _unwrap(res);
   }
 
-  Future<List<int>> downloadTrackBytes(String trackId) async {
+  Future<List<int>> downloadTrackBytes(
+    String trackId, {
+    String? externalUrl,
+    String? title,
+  }) async {
+    final query = <String, String>{
+      if (externalUrl != null && externalUrl.trim().isNotEmpty)
+        'externalUrl': externalUrl.trim(),
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+    };
     final res = await _client.get(
-      _uri('/api/v1/tracks/$trackId/download'),
+      _uri('/api/v1/tracks/$trackId/download', query.isEmpty ? null : query),
       headers: _headers,
     );
     if (res.statusCode >= 400) {
@@ -405,22 +715,47 @@ class DreamApiClient {
     );
     final data = _unwrap(res);
     return (
-      streamUrl: data['streamUrl'] as String? ?? '',
-      downloadUrl: data['downloadUrl'] as String? ?? '',
+      streamUrl: resolveMediaUrl(data['streamUrl'] as String? ?? ''),
+      downloadUrl: resolveMediaUrl(data['downloadUrl'] as String? ?? ''),
       grantedQuality: data['grantedQuality'] as String? ?? 'high',
     );
   }
 
-  Future<List<DreamLyricLine>> getTrackLyrics(String trackId) async {
+  Future<({List<DreamLyricLine> lines, String source, bool isSynced})> getTrackLyrics(
+    String trackId, {
+    String? title,
+    String? artist,
+    int? durationMs,
+    bool refresh = false,
+  }) async {
+    final query = <String, String>{
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (artist != null && artist.trim().isNotEmpty) 'artist': artist.trim(),
+      if (durationMs != null && durationMs > 0) 'durationMs': '$durationMs',
+      if (refresh) 'refresh': 'true',
+    };
     final res = await _client.get(
-      _uri('/api/v1/tracks/$trackId/lyrics'),
+      _uri('/api/v1/tracks/$trackId/lyrics', query.isEmpty ? null : query),
       headers: _headers,
     );
     final data = _unwrap(res);
-    return (data['lines'] as List<dynamic>? ?? const [])
+    final lines = (data['lines'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(DreamLyricLine.fromJson)
         .toList();
+    return (
+      lines: lines,
+      source: data['source'] as String? ?? (lines.isNotEmpty ? 'cached' : 'none'),
+      isSynced: data['isSynced'] as bool? ?? lines.isNotEmpty,
+    );
+  }
+
+  Future<void> deleteTrackLyrics(String trackId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/tracks/$trackId/lyrics'),
+      headers: _headers,
+    );
+    _unwrap(res);
   }
 
   Future<DreamLibraryData> getLibrary({
@@ -442,6 +777,25 @@ class DreamApiClient {
     _unwrap(res);
   }
 
+  Future<({List<int> bytes, String filename})> downloadTrackAudioBytes(
+    String trackId,
+  ) async {
+    final res = await _client.get(
+      _uri('/api/v1/tracks/$trackId/download'),
+      headers: _headers,
+    );
+    if (res.statusCode >= 400) {
+      throw DreamApiException(
+        'Không thể tải tệp âm thanh (HTTP ${res.statusCode}).',
+        statusCode: res.statusCode,
+      );
+    }
+    final disp = res.headers['content-disposition'] ?? '';
+    final match = RegExp(r'filename="([^"]+)"').firstMatch(disp);
+    final filename = match?.group(1) ?? '$trackId.mp3';
+    return (bytes: res.bodyBytes, filename: filename);
+  }
+
   Future<void> setTrackDownloaded(String trackId, bool downloaded) async {
     final uri = downloaded
         ? _uri('/api/v1/library/downloads/$trackId/authorize')
@@ -452,11 +806,19 @@ class DreamApiClient {
     _unwrap(res);
   }
 
-  Future<DreamPlaylist> createPlaylist(String title) async {
+  Future<DreamPlaylist> createPlaylist(
+    String title, {
+    String description = '',
+    bool isPublic = false,
+  }) async {
     final res = await _client.post(
       _uri('/api/v1/playlists'),
       headers: _headers,
-      body: jsonEncode({'title': title}),
+      body: jsonEncode({
+        'title': title,
+        'description': description,
+        'isPublic': isPublic,
+      }),
     );
     return DreamPlaylist.fromJson(_unwrap(res));
   }
@@ -508,6 +870,56 @@ class DreamApiClient {
       headers: _headers,
     );
     return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<DreamPlaylist> reorderPlaylistTracks(
+    String playlistId,
+    List<String> trackIds,
+  ) async {
+    final res = await _client.put(
+      _uri('/api/v1/playlists/$playlistId/tracks/reorder'),
+      headers: _headers,
+      body: jsonEncode({'trackIds': trackIds}),
+    );
+    return DreamPlaylist.fromJson(_unwrap(res));
+  }
+
+  Future<List<DreamTrack>> getListeningHistory({int limit = 30}) async {
+    final res = await _client.get(
+      _uri('/api/v1/history', {'limit': '$limit'}),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    final items = data['items'] as List<dynamic>? ?? const [];
+    final out = <DreamTrack>[];
+    final seen = <String>{};
+    for (final raw in items) {
+      if (raw is! Map<String, dynamic>) continue;
+      final trackMap = raw['track'];
+      if (trackMap is Map<String, dynamic>) {
+        final track = DreamTrack.fromJson(trackMap);
+        if (track.id.isNotEmpty && seen.add(track.id)) {
+          out.add(track);
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<DreamAlbum> getAlbumDetail(String albumId) async {
+    final res = await _client.get(
+      _uri('/api/v1/albums/$albumId'),
+      headers: _headers,
+    );
+    return DreamAlbum.fromJson(_unwrap(res));
+  }
+
+  Future<DreamArtist> getArtistDetail(String artistId) async {
+    final res = await _client.get(
+      _uri('/api/v1/artists/$artistId'),
+      headers: _headers,
+    );
+    return DreamArtist.fromJson(_unwrap(res));
   }
 
   Future<DreamPlaylist> downloadPlaylist(String playlistId) async {
@@ -612,6 +1024,149 @@ class DreamApiClient {
     return DreamPaymentOrder.fromJson(_unwrap(res));
   }
 
+  Future<DreamMomoConfig> getMomoConfig() async {
+    final res = await _client.get(
+      _uri('/api/v1/subscriptions/momo-config'),
+      headers: _headers,
+    );
+    return DreamMomoConfig.fromJson(_unwrap(res));
+  }
+
+  Future<List<DreamPaymentOrder>> listMyPaymentOrders() async {
+    final res = await _client.get(
+      _uri('/api/v1/subscriptions/orders'),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamPaymentOrder.fromJson)
+        .toList();
+  }
+
+  Future<DreamPaymentOrder> submitQrOrderProof({
+    required String orderId,
+    required String reference,
+    String note = '',
+    List<int>? proofBytes,
+    String? proofFilename,
+  }) async {
+    if (proofBytes != null && proofBytes.isNotEmpty) {
+      final request = http.MultipartRequest(
+        'POST',
+        _uri('/api/v1/subscriptions/qr-orders/$orderId/submit-proof'),
+      );
+      if (accessToken != null) {
+        request.headers['authorization'] = 'Bearer $accessToken';
+      }
+      request.fields['reference'] = reference;
+      request.fields['note'] = note;
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          proofBytes,
+          filename: proofFilename ?? 'momo_receipt.jpg',
+        ),
+      );
+      final streamed = await _client.send(request);
+      final res = await http.Response.fromStream(streamed);
+      return DreamPaymentOrder.fromJson(_unwrap(res));
+    }
+    final res = await _client.post(
+      _uri('/api/v1/subscriptions/qr-orders/$orderId/submit-proof'),
+      headers: _headers,
+      body: jsonEncode({'reference': reference, 'note': note}),
+    );
+    return DreamPaymentOrder.fromJson(_unwrap(res));
+  }
+
+  Future<DreamAdminDashboard> adminGetDashboard() async {
+    final res = await _client.get(
+      _uri('/api/v1/admin/dashboard'),
+      headers: _headers,
+    );
+    return DreamAdminDashboard.fromJson(_unwrap(res));
+  }
+
+  Future<List<DreamPaymentOrder>> adminListPaymentOrders({String? status}) async {
+    final res = await _client.get(
+      _uri('/api/v1/admin/payment-orders', status != null ? {'status': status} : null),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamPaymentOrder.fromJson)
+        .toList();
+  }
+
+  Future<DreamPaymentOrder> adminApprovePaymentOrder(
+    String orderId, {
+    String note = '',
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/admin/payment-orders/$orderId/approve'),
+      headers: _headers,
+      body: jsonEncode({'note': note}),
+    );
+    final data = _unwrap(res);
+    return DreamPaymentOrder.fromJson(data['order'] as Map<String, dynamic>);
+  }
+
+  Future<DreamPaymentOrder> adminRejectPaymentOrder(
+    String orderId, {
+    String note = '',
+  }) async {
+    final res = await _client.post(
+      _uri('/api/v1/admin/payment-orders/$orderId/reject'),
+      headers: _headers,
+      body: jsonEncode({'note': note}),
+    );
+    final data = _unwrap(res);
+    return DreamPaymentOrder.fromJson(data['order'] as Map<String, dynamic>);
+  }
+
+  Future<DreamMomoConfig> adminUpdateMomoConfig({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+  }) async {
+    final res = await _client.put(
+      _uri('/api/v1/admin/momo-config'),
+      headers: _headers,
+      body: jsonEncode({
+        'mode': ?mode,
+        'walletName': ?walletName,
+        'walletPhone': ?walletPhone,
+        'instructions': ?instructions,
+      }),
+    );
+    return DreamMomoConfig.fromJson(_unwrap(res));
+  }
+
+  Future<DreamMomoConfig> adminUploadMomoQr({
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    final request = http.MultipartRequest('POST', _uri('/api/v1/admin/momo-qr'));
+    if (accessToken != null) {
+      request.headers['authorization'] = 'Bearer $accessToken';
+    }
+    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    final streamed = await _client.send(request);
+    final res = await http.Response.fromStream(streamed);
+    return DreamMomoConfig.fromJson(_unwrap(res));
+  }
+
+  Future<DreamMomoConfig> adminDeleteMomoQr() async {
+    final res = await _client.delete(
+      _uri('/api/v1/admin/momo-qr'),
+      headers: _headers,
+    );
+    return DreamMomoConfig.fromJson(_unwrap(res));
+  }
+
   Future<DreamPublicProfile> getPublicUserProfile(String targetUserId) async {
     final res = await _client.get(
       _uri('/api/v1/users/$targetUserId/profile'),
@@ -636,6 +1191,32 @@ class DreamApiClient {
       body: jsonEncode({'name': name}),
     );
     return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<DreamListeningRoom> updateRoom(
+    String roomId, {
+    String? name,
+    bool? allowMemberControl,
+    String? newHostUserId,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/rooms/$roomId'),
+      headers: _headers,
+      body: jsonEncode({
+        'name': ?name,
+        'allowMemberControl': ?allowMemberControl,
+        'newHostUserId': ?newHostUserId,
+      }),
+    );
+    return DreamListeningRoom.fromJson(_unwrap(res));
+  }
+
+  Future<void> deleteRoom(String roomId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/rooms/$roomId'),
+      headers: _headers,
+    );
+    _unwrap(res);
   }
 
   Future<DreamListeningRoom> joinRoom({String? roomId, String? code}) async {
@@ -700,6 +1281,71 @@ class DreamApiClient {
     return DreamListeningRoom.fromJson(_unwrap(res));
   }
 
+  Future<List<DreamTrack>> getAudiusCatalog({
+    String query = '',
+    String genre = 'all',
+    int limit = 15,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/audius', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<List<DreamTrack>> getChartsCatalog({
+    String query = '',
+    String genre = 'v-pop',
+    int limit = 15,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/charts', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(DreamTrack.fromJson)
+        .toList();
+  }
+
+  Future<({bool configured, String market, List<DreamTrack> items})>
+      getSpotifyCatalog({
+    String query = '',
+    String genre = 'all',
+    int limit = 10,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/v1/catalog/spotify', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = _unwrap(res);
+    return (
+      configured: data['configured'] as bool? ?? false,
+      market: data['market'] as String? ?? 'VN',
+      items: (data['items'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DreamTrack.fromJson)
+          .toList(),
+    );
+  }
+
   Future<({bool configured, List<DreamTrack> items, String? message})> getGlobalCatalog({
     String query = '',
     String tag = 'all',
@@ -738,5 +1384,91 @@ class DreamApiClient {
           .map(DreamTrack.fromJson)
           .toList(),
     );
+  }
+
+  // --- Multi-device Wallpaper Sync CRUD ---
+
+  Future<Map<String, dynamic>> getWallpapers() async {
+    final res = await _client.get(
+      _uri('/api/v1/users/me/wallpapers'),
+      headers: _headers,
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> uploadWallpaper({
+    required List<int> bytes,
+    required String filename,
+    String? name,
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      _uri('/api/v1/users/me/wallpapers'),
+    );
+    if (accessToken != null && accessToken!.isNotEmpty) {
+      req.headers['authorization'] = 'Bearer $accessToken';
+    }
+    if (name != null && name.trim().isNotEmpty) {
+      req.fields['name'] = name.trim();
+    }
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    );
+    final streamed = await _client.send(req);
+    final res = await http.Response.fromStream(streamed);
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> updateWallpaperSettings({
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me/wallpapers/settings'),
+      headers: _headers,
+      body: jsonEncode({
+        'activeWallpaperId': ?activeWallpaperId,
+        'tone': ?tone,
+        'fitMode': ?fitMode,
+        'motionEnabled': ?motionEnabled,
+        'dimOpacity': ?dimOpacity,
+        'blurSigma': ?blurSigma,
+        'glassOpacity': ?glassOpacity,
+      }),
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> renameWallpaper(
+    String wallpaperId,
+    String name,
+  ) async {
+    final res = await _client.patch(
+      _uri('/api/v1/users/me/wallpapers/$wallpaperId'),
+      headers: _headers,
+      body: jsonEncode({'name': name}),
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> deleteWallpaper(String wallpaperId) async {
+    final res = await _client.delete(
+      _uri('/api/v1/users/me/wallpapers/$wallpaperId'),
+      headers: _headers,
+    );
+    return _unwrap(res);
+  }
+
+  Future<Map<String, dynamic>> clearWallpapers() async {
+    final res = await _client.delete(
+      _uri('/api/v1/users/me/wallpapers'),
+      headers: _headers,
+    );
+    return _unwrap(res);
   }
 }

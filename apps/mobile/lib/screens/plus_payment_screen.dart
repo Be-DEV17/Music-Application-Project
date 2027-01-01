@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/dream_models.dart';
@@ -17,20 +18,83 @@ class PlusPaymentScreen extends StatefulWidget {
 
 class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
   String _selectedPlanCode = 'dream_plus_monthly';
-  String _selectedMethod = 'vietqr';
+  String _selectedMethod = 'momo_qr';
   Timer? _countdownTimer;
   int _remainingSeconds = 15 * 60;
+  final _proofRefCtrl = TextEditingController();
+  final _proofNoteCtrl = TextEditingController();
+  List<int>? _proofImageBytes;
+  String? _proofImageName;
 
   @override
   void initState() {
     super.initState();
     widget.controller.loadSubscriptionPlans();
+    widget.controller.loadMomoConfig();
+    widget.controller.loadPublicConfig();
+    widget.controller.loadMyPaymentOrders();
   }
 
   @override
   void dispose() {
     _countdownTimer?.cancel();
+    _proofRefCtrl.dispose();
+    _proofNoteCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickProofImage() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final f = picked.files.first;
+    if (f.bytes == null || f.bytes!.isEmpty) return;
+    if (f.bytes!.length > 5 * 1024 * 1024) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ảnh biên lai tối đa 5 MB.')),
+      );
+      return;
+    }
+    setState(() {
+      _proofImageBytes = f.bytes;
+      _proofImageName = f.name;
+    });
+  }
+
+  Future<void> _submitProof() async {
+    final ref = _proofRefCtrl.text.trim();
+    if (ref.isEmpty && (_proofImageBytes == null || _proofImageBytes!.isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Vui lòng nhập mã giao dịch MoMo hoặc chọn ảnh biên lai.'),
+        ),
+      );
+      return;
+    }
+    try {
+      await widget.controller.submitQrOrderProof(
+        reference: ref,
+        note: _proofNoteCtrl.text.trim(),
+        proofBytes: _proofImageBytes,
+        proofFilename: _proofImageName,
+      );
+      _countdownTimer?.cancel();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã gửi xác nhận chuyển khoản MoMo! Chờ Admin duyệt để bật Dream.plus.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể gửi xác nhận: $e')),
+      );
+    }
   }
 
   void _startCountdown(String expiresAtIso) {
@@ -290,15 +354,15 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
         Row(
           children: [
             _MethodChip(
-              label: 'VietQR Ngân hàng',
-              selected: _selectedMethod == 'vietqr',
-              onTap: () => setState(() => _selectedMethod = 'vietqr'),
-            ),
-            const SizedBox(width: 10),
-            _MethodChip(
               label: 'Ví MoMo QR',
               selected: _selectedMethod == 'momo_qr',
               onTap: () => setState(() => _selectedMethod = 'momo_qr'),
+            ),
+            const SizedBox(width: 10),
+            _MethodChip(
+              label: 'VietQR Ngân hàng',
+              selected: _selectedMethod == 'vietqr',
+              onTap: () => setState(() => _selectedMethod = 'vietqr'),
             ),
           ],
         ),
@@ -310,8 +374,8 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
             key: const Key('generate_qr_order_btn'),
             onPressed: widget.controller.isBillingBusy ? null : _handleCreateOrder,
             style: ElevatedButton.styleFrom(
-              backgroundColor: DreamColors.lime,
-              foregroundColor: DreamColors.ink,
+              backgroundColor: DreamColors.violet,
+              foregroundColor: Colors.white,
               shape: const StadiumBorder(),
               elevation: 0,
             ),
@@ -346,10 +410,10 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
               width: 68,
               height: 68,
               decoration: const BoxDecoration(
-                color: DreamColors.lime,
+                color: DreamColors.violet,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.check_rounded, size: 38, color: DreamColors.ink),
+              child: const Icon(Icons.check_rounded, size: 38, color: Colors.white),
             ),
             const SizedBox(height: 16),
             const Text(
@@ -373,8 +437,8 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   Navigator.of(context).pop();
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: DreamColors.lime,
-                  foregroundColor: DreamColors.ink,
+                  backgroundColor: Colors.white,
+                  foregroundColor: DreamColors.violetDeep,
                   shape: const StadiumBorder(),
                   elevation: 0,
                 ),
@@ -388,6 +452,12 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
         ),
       );
     }
+
+    final momoCfg = widget.controller.momoConfig;
+    final isMomo = order.paymentMethod == 'momo_qr' || order.paymentMethod == 'momo';
+    final momoQrImageUrl = (isMomo && (momoCfg?.hasQrImage ?? false) && (momoCfg?.qrImageUrl.isNotEmpty ?? false))
+        ? widget.controller.api.resolveMediaUrl(momoCfg!.qrImageUrl)
+        : '';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -407,13 +477,13 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: DreamColors.lime,
+                      color: isMomo ? const Color(0xFFA50064) : DreamColors.violet,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
-                      order.paymentMethod == 'momo_qr' ? 'MOMO QR' : 'VIETQR 24/7',
+                      isMomo ? 'MOMO QR' : 'VIETQR 24/7',
                       style: const TextStyle(
-                        color: DreamColors.ink,
+                        color: Colors.white,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -422,11 +492,15 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      'Hết hạn sau ${_formatCountdown(_remainingSeconds)}',
+                      order.isAwaitingReview
+                          ? 'Đang chờ Admin xác minh'
+                          : order.isRejected
+                              ? 'Đơn bị từ chối'
+                              : 'Hết hạn sau ${_formatCountdown(_remainingSeconds)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: DreamColors.lime,
+                        color: DreamColors.orchid,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -435,9 +509,10 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Quét mã QR để thanh toán',
-                style: TextStyle(
+              Text(
+                isMomo ? 'Quét mã QR ví MoMo để thanh toán' : 'Quét mã QR để thanh toán',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
@@ -449,11 +524,35 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 13.5),
               ),
               const SizedBox(height: 18),
-              DreamQrMatrix(
-                key: const Key('vietqr_code_widget'),
-                payload: order.qrPayload,
-                size: 210,
-              ),
+              if (momoQrImageUrl.isNotEmpty)
+                Container(
+                  key: const Key('momo_custom_qr_image'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      momoQrImageUrl,
+                      width: 210,
+                      height: 210,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => DreamQrMatrix(
+                        key: const Key('vietqr_code_widget'),
+                        payload: order.qrPayload,
+                        size: 210,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                DreamQrMatrix(
+                  key: const Key('vietqr_code_widget'),
+                  payload: order.qrPayload,
+                  size: 210,
+                ),
               const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -461,11 +560,27 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
                   color: Colors.white.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: const Text(
-                  'Trạng thái: Đang chờ chuyển khoản...',
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                child: Text(
+                  order.isAwaitingReview
+                      ? 'Trạng thái: Đã gửi xác nhận — Chờ Admin duyệt ✓'
+                      : order.isRejected
+                          ? 'Bị từ chối: ${order.reviewNote}'
+                          : 'Trạng thái: Đang chờ chuyển khoản...',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ),
+              if (isMomo && (momoCfg?.instructions.isNotEmpty ?? false)) ...[
+                const SizedBox(height: 10),
+                Text(
+                  momoCfg!.instructions,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.68),
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -480,13 +595,13 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
           ),
           child: Column(
             children: [
-              _InfoRow(label: 'Ngân hàng', value: order.bankName),
+              _InfoRow(label: isMomo ? 'Ví nhận' : 'Ngân hàng', value: order.bankName),
               _InfoRow(
-                label: 'Số tài khoản',
+                label: isMomo ? 'SĐT MoMo' : 'Số tài khoản',
                 value: order.accountNumber,
                 copyable: true,
               ),
-              _InfoRow(label: 'Chủ tài khoản', value: order.accountName),
+              _InfoRow(label: isMomo ? 'Tên chủ ví' : 'Chủ tài khoản', value: order.accountName),
               _InfoRow(label: 'Số tiền', value: _formatVnd(order.amountVnd)),
               _InfoRow(
                 label: 'Nội dung CK',
@@ -496,30 +611,103 @@ class _PlusPaymentScreenState extends State<PlusPaymentScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        SizedBox(
-          width: double.infinity,
-          height: 50,
-          child: ElevatedButton(
-            key: const Key('confirm_qr_payment_btn'),
-            onPressed: widget.controller.isBillingBusy
-                ? null
-                : () async {
-                    _countdownTimer?.cancel();
-                    await widget.controller.confirmQrOrder();
-                  },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: DreamColors.lime,
-              foregroundColor: DreamColors.ink,
-              shape: const StadiumBorder(),
-              elevation: 0,
+        if (!order.isAwaitingReview && !order.isRejected) ...[
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: context.dream.surface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: context.dream.border),
             ),
-            child: const Text(
-              'Xác nhận đã thanh toán (Sandbox)',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Sau khi chuyển khoản MoMo',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: context.dream.ink,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('momo_proof_ref_input'),
+                  controller: _proofRefCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Mã giao dịch MoMo (hoặc 4 số cuối SĐT chuyển)',
+                    hintText: 'Ví dụ: 52891023412',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('pick_momo_proof_image_btn'),
+                        onPressed: widget.controller.isBillingBusy ? null : _pickProofImage,
+                        icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                        label: Text(
+                          _proofImageName ?? 'Đính kèm ảnh biên lai (tùy chọn)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    key: const Key('submit_momo_proof_btn'),
+                    onPressed: widget.controller.isBillingBusy ? null : _submitProof,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFA50064),
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                      elevation: 0,
+                    ),
+                    icon: const Icon(Icons.send_rounded, size: 18),
+                    label: const Text(
+                      'Tôi đã chuyển khoản — Gửi duyệt',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
+        ],
+        if (widget.controller.publicConfig.mockPaymentEnabled) ...[
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton(
+              key: const Key('confirm_qr_payment_btn'),
+              onPressed: widget.controller.isBillingBusy
+                  ? null
+                  : () async {
+                      _countdownTimer?.cancel();
+                      await widget.controller.confirmQrOrder();
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: DreamColors.violet,
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+                elevation: 0,
+              ),
+              child: const Text(
+                'Xác nhận đã thanh toán (Sandbox)',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         Row(
           children: [

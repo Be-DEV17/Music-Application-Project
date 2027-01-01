@@ -12,3 +12,7 @@ Future<String> saveDownloadedAudioFile({
   await file.writeAsBytes(bytes, flush: true);
   return file.path;
 }
+
+Future<bool> openExternalDownloadUrl(String url, {String? filename}) async {
+  return false;
+}

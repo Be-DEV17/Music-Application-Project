@@ -1,17 +1,37 @@
 import '../auth/jwt_service.dart';
 import '../billing/dream_plans.dart';
+import '../billing/momo_payment_service.dart';
 import '../models/music_models.dart';
 import 'music_repository.dart';
+
+class _OtpRecord {
+  _OtpRecord({
+    required this.email,
+    required this.purpose,
+    required this.codeHash,
+    required this.expiresAt,
+  });
+
+  final String email;
+  final String purpose;
+  final String codeHash;
+  final DateTime expiresAt;
+  bool consumed = false;
+}
 
 /// Clean in-memory repository with zero sample/mock tracks.
 /// Only keeps reference moods/genres and demo account; tracks come from real user uploads.
 class InMemoryMusicRepository implements MusicRepository {
-  InMemoryMusicRepository() {
+  InMemoryMusicRepository({
+    MomoPaymentConfig? initialMomoConfig,
+  }) : _momoConfig = initialMomoConfig ?? const MomoPaymentConfig() {
     _seed();
   }
 
   final Map<String, _UserState> _users = {};
   final Map<String, _SessionState> _sessions = {};
+  final List<_OtpRecord> _otpChallenges = [];
+  MomoPaymentConfig _momoConfig;
   final List<MoodChip> _moods = [];
   final List<GenreItem> _genres = [];
   final Map<String, ArtistItem> _artists = {};
@@ -24,6 +44,7 @@ class InMemoryMusicRepository implements MusicRepository {
   final Map<String, PlayerStateSnapshot> _playerStates = {};
   final Map<String, PaymentOrder> _paymentOrders = {};
   final Map<String, _ListeningRoomState> _rooms = {};
+  final List<Map<String, dynamic>> _trackReports = [];
   int _idSeq = 100;
 
   void _seed() {
@@ -182,6 +203,8 @@ class InMemoryMusicRepository implements MusicRepository {
       sleepTimerMinutes: u.sleepTimerMinutes,
       wifiOnlyDownload: u.wifiOnlyDownload,
       normalizeVolume: u.normalizeVolume,
+      role: u.role,
+      emailVerified: u.emailVerified,
     );
   }
 
@@ -282,6 +305,83 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<bool> setUserPasswordHash({
+    required String userId,
+    required String newPasswordHash,
+  }) async {
+    final u = _users[userId];
+    if (u == null) return false;
+    u.passwordHash = newPasswordHash;
+    return true;
+  }
+
+  @override
+  Future<UserProfile?> setUserRole({
+    required String userId,
+    required String role,
+  }) async {
+    final u = _users[userId];
+    if (u == null) return null;
+    u.role = role == 'admin' ? 'admin' : 'user';
+    return _buildUserProfile(u);
+  }
+
+  @override
+  Future<UserProfile?> setUserEmailVerified({
+    required String userId,
+    required bool verified,
+  }) async {
+    final u = _users[userId];
+    if (u == null) return null;
+    u.emailVerified = verified;
+    return _buildUserProfile(u);
+  }
+
+  @override
+  Future<void> createOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+    required DateTime expiresAt,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    for (final existing in _otpChallenges) {
+      if (existing.email == normalized && existing.purpose == purpose) {
+        existing.consumed = true;
+      }
+    }
+    _otpChallenges.add(
+      _OtpRecord(
+        email: normalized,
+        purpose: purpose,
+        codeHash: codeHash,
+        expiresAt: expiresAt.toUtc(),
+      ),
+    );
+  }
+
+  @override
+  Future<bool> consumeOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    final now = DateTime.now().toUtc();
+    for (final otp in _otpChallenges.reversed) {
+      if (otp.email == normalized &&
+          otp.purpose == purpose &&
+          !otp.consumed &&
+          now.isBefore(otp.expiresAt) &&
+          JwtService.constantTimeEquals(otp.codeHash, codeHash)) {
+        otp.consumed = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
   Future<UserProfile?> updateUserSettings({
     required String userId,
     String? audioQuality,
@@ -373,12 +473,17 @@ class InMemoryMusicRepository implements MusicRepository {
     required String planCode,
     String paymentMethod = 'vietqr',
   }) async {
-    if (!_users.containsKey(userId)) return null;
+    final u = _users[userId];
+    if (u == null) return null;
     final plan = DreamSubscriptionCatalog.findPurchasablePlan(planCode);
     if (plan == null) return null;
 
     final orderId = 'ord_${++_idSeq}';
     final expiresAt = DateTime.now().toUtc().add(const Duration(minutes: 15)).toIso8601String();
+    final isMomo = paymentMethod == 'momo_qr' || paymentMethod == 'momo';
+    final transferContent = isMomo
+        ? 'DREAM ${orderId.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '')}'
+        : DreamSubscriptionCatalog.buildTransferContent(orderId);
     final order = PaymentOrder(
       id: orderId,
       userId: userId,
@@ -386,16 +491,24 @@ class InMemoryMusicRepository implements MusicRepository {
       planName: plan.name,
       amountVnd: plan.priceVnd,
       paymentMethod: paymentMethod,
-      qrPayload: DreamSubscriptionCatalog.buildVietQrPayload(
-        orderId: orderId,
-        amountVnd: plan.priceVnd,
-      ),
-      bankName: DreamSubscriptionCatalog.bankName,
-      accountNumber: DreamSubscriptionCatalog.accountNumber,
-      accountName: DreamSubscriptionCatalog.accountName,
-      transferContent: DreamSubscriptionCatalog.buildTransferContent(orderId),
+      qrPayload: isMomo
+          ? MomoPaymentService.buildFallbackMomoQrPayload(
+              walletPhone: _momoConfig.walletPhone,
+              amountVnd: plan.priceVnd,
+              transferContent: transferContent,
+            )
+          : DreamSubscriptionCatalog.buildVietQrPayload(
+              orderId: orderId,
+              amountVnd: plan.priceVnd,
+            ),
+      bankName: isMomo ? 'Ví MoMo' : DreamSubscriptionCatalog.bankName,
+      accountNumber: isMomo ? _momoConfig.walletPhone : DreamSubscriptionCatalog.accountNumber,
+      accountName: isMomo ? _momoConfig.walletName : DreamSubscriptionCatalog.accountName,
+      transferContent: transferContent,
       status: 'pending',
       expiresAt: expiresAt,
+      userEmail: u.email,
+      userDisplayName: u.displayName,
     );
     _paymentOrders[orderId] = order;
     return order;
@@ -403,8 +516,15 @@ class InMemoryMusicRepository implements MusicRepository {
 
   @override
   Future<PaymentOrder?> getPaymentOrder(String userId, String orderId) async {
-    final order = _paymentOrders[orderId];
+    final order = await getPaymentOrderById(orderId);
     if (order == null || order.userId != userId) return null;
+    return order;
+  }
+
+  @override
+  Future<PaymentOrder?> getPaymentOrderById(String orderId) async {
+    final order = _paymentOrders[orderId];
+    if (order == null) return null;
     if (order.status == 'pending') {
       final expiry = DateTime.tryParse(order.expiresAt);
       if (expiry != null && DateTime.now().toUtc().isAfter(expiry)) {
@@ -414,6 +534,197 @@ class InMemoryMusicRepository implements MusicRepository {
       }
     }
     return order;
+  }
+
+  @override
+  Future<List<PaymentOrder>> listUserPaymentOrders(String userId) async {
+    final list = <PaymentOrder>[];
+    for (final id in _paymentOrders.keys.toList().reversed) {
+      final o = await getPaymentOrder(userId, id);
+      if (o != null) list.add(o);
+    }
+    return list;
+  }
+
+  @override
+  Future<List<PaymentOrder>> listAdminPaymentOrders({String? status}) async {
+    final list = <PaymentOrder>[];
+    for (final id in _paymentOrders.keys.toList().reversed) {
+      final o = await getPaymentOrderById(id);
+      if (o == null) continue;
+      if (status != null && status.isNotEmpty && status != 'all' && o.status != status) {
+        continue;
+      }
+      final u = _users[o.userId];
+      list.add(
+        o.copyWith(
+          userEmail: u?.email ?? o.userEmail,
+          userDisplayName: u?.displayName ?? o.userDisplayName,
+        ),
+      );
+    }
+    return list;
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> submitPaymentOrderProof({
+    required String userId,
+    required String orderId,
+    required String reference,
+    String note = '',
+    String? proofImagePath,
+  }) async {
+    final order = await getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status != 'pending' && order.status != 'awaiting_review') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    final updated = order.copyWith(
+      status: 'awaiting_review',
+      proofReference: reference.trim(),
+      proofNote: note.trim(),
+      proofImagePath: proofImagePath ?? order.proofImagePath,
+    );
+    _paymentOrders[orderId] = updated;
+    return PaymentOrderMutationResult(status: MutationStatus.ok, order: updated);
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> approvePaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  }) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status == 'cancelled') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final paid = order.copyWith(
+      status: 'paid',
+      paidAt: order.paidAt ?? nowIso,
+      reviewedBy: reviewerId,
+      reviewedAt: nowIso,
+      reviewNote: note.trim(),
+    );
+    _paymentOrders[orderId] = paid;
+    final user = await upgradeToPlus(order.userId, planCode: order.planCode);
+    _pushNotification(
+      order.userId,
+      title: 'Dream.plus đã được kích hoạt!',
+      body: 'Đơn thanh toán ${order.transferContent} đã được duyệt. Chúc bạn nghe nhạc vui vẻ.',
+    );
+    return PaymentOrderMutationResult(status: MutationStatus.ok, order: paid, user: user);
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> rejectPaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  }) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status == 'paid') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final rejected = order.copyWith(
+      status: 'rejected',
+      reviewedBy: reviewerId,
+      reviewedAt: nowIso,
+      reviewNote: note.trim().isEmpty ? 'Chưa xác minh được giao dịch MoMo.' : note.trim(),
+    );
+    _paymentOrders[orderId] = rejected;
+    _pushNotification(
+      order.userId,
+      title: 'Đơn nâng cấp chưa được duyệt',
+      body: 'Đơn ${order.transferContent} bị từ chối: ${rejected.reviewNote}',
+    );
+    return PaymentOrderMutationResult(status: MutationStatus.ok, order: rejected);
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> confirmPaymentOrderByWebhook({
+    required String orderId,
+    required int amountVnd,
+    required String transId,
+  }) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.amountVnd != amountVnd) {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    if (order.status == 'paid') {
+      final user = await getUserProfile(order.userId);
+      return PaymentOrderMutationResult(status: MutationStatus.ok, order: order, user: user);
+    }
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final paid = order.copyWith(
+      status: 'paid',
+      paidAt: nowIso,
+      proofReference: transId,
+      reviewedBy: 'momo_ipn',
+      reviewedAt: nowIso,
+      reviewNote: 'Xác nhận tự động qua MoMo IPN',
+    );
+    _paymentOrders[orderId] = paid;
+    final user = await upgradeToPlus(order.userId, planCode: order.planCode);
+    _pushNotification(
+      order.userId,
+      title: 'Thanh toán MoMo thành công!',
+      body: 'Gói ${order.planName} đã được kích hoạt tự động.',
+    );
+    return PaymentOrderMutationResult(status: MutationStatus.ok, order: paid, user: user);
+  }
+
+  @override
+  Future<MomoPaymentConfig> getMomoPaymentConfig() async => _momoConfig;
+
+  @override
+  Future<MomoPaymentConfig> updateMomoPaymentConfig({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+    bool? hasCustomQrImage,
+  }) async {
+    _momoConfig = _momoConfig.copyWith(
+      mode: mode,
+      walletName: walletName,
+      walletPhone: walletPhone,
+      instructions: instructions,
+      hasCustomQrImage: hasCustomQrImage,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    return _momoConfig;
+  }
+
+  void _pushNotification(
+    String userId, {
+    required String title,
+    required String body,
+  }) {
+    final list = _notifications.putIfAbsent(userId, () => <NotificationItem>[]);
+    list.insert(
+      0,
+      NotificationItem(
+        id: 'ntf_${++_idSeq}',
+        title: title,
+        body: body,
+        unread: true,
+        createdAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+    );
   }
 
   @override
@@ -515,17 +826,28 @@ class InMemoryMusicRepository implements MusicRepository {
       }
     }
 
-    final recommendedTracks = [...visibleTracks]
+    final nowUtc = DateTime.now().toUtc();
+    final sortedRecommended = [...visibleTracks]
       ..sort((a, b) {
+        int freshness(TrackItem t) {
+          final dt = DateTime.tryParse(t.createdAt);
+          if (dt == null) return 0;
+          final ageDays = nowUtc.difference(dt.toUtc()).inDays;
+          return ageDays <= 7 ? 4 : (ageDays <= 30 ? 2 : 0);
+        }
+
         int score(TrackItem t) =>
             (genreWeights[t.genreSlug] ?? 0) +
             (artistWeights[t.artistName] ?? 0) +
             (t.isLiked ? 3 : 0) +
             (t.isDownloaded ? 2 : 0) +
             t.downloadCount +
-            t.playCount;
+            t.playCount +
+            freshness(t) -
+            (t.skipCount * 3);
         return score(b).compareTo(score(a));
       });
+    final recommendedTracks = _diversifyByArtist(sortedRecommended);
 
     final topDownloadedTracks = visibleTracks
         .where((t) => (user?.downloadCounts[t.id] ?? 0) > 0 || t.downloadCount > 0)
@@ -536,6 +858,13 @@ class InMemoryMusicRepository implements MusicRepository {
         return bScore.compareTo(aScore);
       });
 
+    final trendingPublicTracks = _tracks.values
+        .where((t) => t.visibility == 'public')
+        .map((t) => _hydrateTrack(userId, t))
+        .toList()
+      ..sort((a, b) => (b.playCount + b.downloadCount * 2 - b.skipCount)
+          .compareTo(a.playCount + a.downloadCount * 2 - a.skipCount));
+
     return DiscoverPayload(
       moods: moods,
       heroMix: matches.isNotEmpty ? matches.first : null,
@@ -544,7 +873,28 @@ class InMemoryMusicRepository implements MusicRepository {
       recentlyPlayed: recentlyPlayed,
       recommendedTracks: recommendedTracks.take(12).toList(),
       topDownloadedTracks: topDownloadedTracks.take(12).toList(),
+      trendingPublicTracks: trendingPublicTracks.take(12).toList(),
     );
+  }
+
+  List<TrackItem> _diversifyByArtist(List<TrackItem> ranked) {
+    if (ranked.length <= 2) return ranked;
+    final remaining = [...ranked];
+    final result = <TrackItem>[];
+    String? lastArtist;
+    while (remaining.isNotEmpty) {
+      var pickIdx = 0;
+      if (lastArtist != null) {
+        final altIdx = remaining.indexWhere((t) => t.artistName != lastArtist);
+        if (altIdx != -1) {
+          pickIdx = altIdx;
+        }
+      }
+      final picked = remaining.removeAt(pickIdx);
+      result.add(picked);
+      lastArtist = picked.artistName;
+    }
+    return result;
   }
 
   @override
@@ -611,21 +961,46 @@ class InMemoryMusicRepository implements MusicRepository {
     };
   }
 
+  static String _foldVi(String input) {
+    final s = input.toLowerCase();
+    const map = <String, String>{
+      'à': 'a', 'á': 'a', 'ạ': 'a', 'ả': 'a', 'ã': 'a',
+      'â': 'a', 'ầ': 'a', 'ấ': 'a', 'ậ': 'a', 'ẩ': 'a', 'ẫ': 'a',
+      'ă': 'a', 'ằ': 'a', 'ắ': 'a', 'ặ': 'a', 'ẳ': 'a', 'ẵ': 'a',
+      'è': 'e', 'é': 'e', 'ẹ': 'e', 'ẻ': 'e', 'ẽ': 'e',
+      'ê': 'e', 'ề': 'e', 'ế': 'e', 'ệ': 'e', 'ể': 'e', 'ễ': 'e',
+      'ì': 'i', 'í': 'i', 'ị': 'i', 'ỉ': 'i', 'ĩ': 'i',
+      'ò': 'o', 'ó': 'o', 'ọ': 'o', 'ỏ': 'o', 'õ': 'o',
+      'ô': 'o', 'ồ': 'o', 'ố': 'o', 'ộ': 'o', 'ổ': 'o', 'ỗ': 'o',
+      'ơ': 'o', 'ờ': 'o', 'ớ': 'o', 'ợ': 'o', 'ở': 'o', 'ỡ': 'o',
+      'ù': 'u', 'ú': 'u', 'ụ': 'u', 'ủ': 'u', 'ũ': 'u',
+      'ư': 'u', 'ừ': 'u', 'ứ': 'u', 'ự': 'u', 'ử': 'u', 'ữ': 'u',
+      'ỳ': 'y', 'ý': 'y', 'ỵ': 'y', 'ỷ': 'y', 'ỹ': 'y',
+      'đ': 'd',
+    };
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      final ch = s[i];
+      buf.write(map[ch] ?? ch);
+    }
+    return buf.toString();
+  }
+
   @override
   Future<Map<String, dynamic>> search({
     required String userId,
     required String query,
     String type = 'all',
   }) async {
-    final q = query.trim().toLowerCase();
+    final q = _foldVi(query.trim());
     final matchedTracks = (type == 'all' || type == 'track')
         ? _tracks.values
             .where((t) => _canViewTrack(userId, t))
             .where((t) =>
                 q.isEmpty ||
-                t.title.toLowerCase().contains(q) ||
-                t.artistName.toLowerCase().contains(q) ||
-                t.genreSlug.toLowerCase().contains(q))
+                _foldVi(t.title).contains(q) ||
+                _foldVi(t.artistName).contains(q) ||
+                _foldVi(t.genreSlug).contains(q))
             .map((t) => _hydrateTrack(userId, t))
             .toList()
         : const <TrackItem>[];
@@ -635,16 +1010,16 @@ class InMemoryMusicRepository implements MusicRepository {
             .where((p) => p.isPublic || p.ownerId == userId)
             .where((p) =>
                 q.isEmpty ||
-                p.title.toLowerCase().contains(q) ||
-                p.curatorName.toLowerCase().contains(q) ||
-                p.genreLabel.toLowerCase().contains(q))
+                _foldVi(p.title).contains(q) ||
+                _foldVi(p.curatorName).contains(q) ||
+                _foldVi(p.genreLabel).contains(q))
             .map((p) => _hydratePlaylist(userId, p))
             .toList()
         : const <PlaylistItem>[];
 
     final matchedArtists = (type == 'all' || type == 'artist')
         ? _artists.values
-            .where((a) => q.isEmpty || a.name.toLowerCase().contains(q))
+            .where((a) => q.isEmpty || _foldVi(a.name).contains(q))
             .map((a) => _hydrateArtist(userId, a))
             .toList()
         : const <ArtistItem>[];
@@ -751,6 +1126,8 @@ class InMemoryMusicRepository implements MusicRepository {
     required String visibility,
     required String genreSlug,
     required List<String> moodTags,
+    String? coverUrl,
+    List<LyricLine> lyrics = const [],
   }) async {
     final item = TrackItem(
       id: trackId,
@@ -766,13 +1143,15 @@ class InMemoryMusicRepository implements MusicRepository {
       fileSizeBytes: fileSizeBytes,
       visibility: visibility,
       createdAt: DateTime.now().toUtc().toIso8601String(),
-      coverUrl: 'https://picsum.photos/seed/$trackId/400/400',
+      coverUrl: (coverUrl != null && coverUrl.trim().isNotEmpty)
+          ? coverUrl.trim()
+          : 'https://picsum.photos/seed/$trackId/400/400',
       genreSlug: genreSlug,
       moodTags: moodTags,
       playCount: 0,
       isLiked: false,
       isDownloaded: false,
-      lyrics: const [],
+      lyrics: lyrics,
     );
     _tracks[trackId] = item;
     return _hydrateTrack(ownerUserId, item);
@@ -787,6 +1166,8 @@ class InMemoryMusicRepository implements MusicRepository {
     String? albumTitle,
     String? visibility,
     String? genreSlug,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   }) async {
     final existing = _tracks[trackId];
     if (existing == null) return const TrackMutationResult(status: MutationStatus.notFound);
@@ -799,6 +1180,8 @@ class InMemoryMusicRepository implements MusicRepository {
       albumTitle: albumTitle?.trim(),
       visibility: visibility,
       genreSlug: genreSlug,
+      coverUrl: coverUrl?.trim(),
+      lyrics: lyrics,
     );
     _tracks[trackId] = updated;
     return TrackMutationResult(
@@ -826,9 +1209,91 @@ class InMemoryMusicRepository implements MusicRepository {
     return TrackMutationResult(status: MutationStatus.ok, track: existing);
   }
 
+  final Map<String, List<LyricLine>> _cachedLyricsByTrackId = {};
+
   @override
   Future<List<LyricLine>> getTrackLyrics(String trackId) async {
-    return _tracks[trackId]?.lyrics ?? const [];
+    final trackLyrics = _tracks[trackId]?.lyrics;
+    if (trackLyrics != null && trackLyrics.isNotEmpty) return trackLyrics;
+    return _cachedLyricsByTrackId[trackId] ?? const [];
+  }
+
+  @override
+  Future<void> saveCachedTrackLyrics(String trackId, List<LyricLine> lyrics) async {
+    final existing = _tracks[trackId];
+    if (existing != null) {
+      _tracks[trackId] = TrackItem(
+        id: existing.id,
+        ownerUserId: existing.ownerUserId,
+        title: existing.title,
+        artistId: existing.artistId,
+        artistName: existing.artistName,
+        albumId: existing.albumId,
+        albumTitle: existing.albumTitle,
+        durationMs: existing.durationMs,
+        coverUrl: existing.coverUrl,
+        genreSlug: existing.genreSlug,
+        moodTags: existing.moodTags,
+        filePath: existing.filePath,
+        originalFilename: existing.originalFilename,
+        mimeType: existing.mimeType,
+        fileSizeBytes: existing.fileSizeBytes,
+        visibility: existing.visibility,
+        sourceType: existing.sourceType,
+        externalStreamUrl: existing.externalStreamUrl,
+        externalUrl: existing.externalUrl,
+        isLiked: existing.isLiked,
+        isDownloaded: existing.isDownloaded,
+        lyrics: lyrics,
+        playCount: existing.playCount,
+        downloadCount: existing.downloadCount,
+        createdAt: existing.createdAt,
+      );
+    }
+    if (lyrics.isEmpty) {
+      _cachedLyricsByTrackId.remove(trackId);
+    } else {
+      _cachedLyricsByTrackId[trackId] = List<LyricLine>.from(lyrics);
+    }
+  }
+
+  @override
+  Future<List<TrackItem>> getRadioTracks({
+    required String userId,
+    required String seedTrackId,
+    int limit = 15,
+  }) async {
+    final seed = _tracks[seedTrackId];
+    final visible = _tracks.values.where((t) => _canViewTrack(userId, t)).toList();
+    if (visible.isEmpty) return const [];
+    visible.sort((a, b) {
+      int score(TrackItem t) {
+        if (t.id == seedTrackId) return 1000;
+        var s = t.playCount + t.downloadCount;
+        if (seed != null) {
+          if (t.genreSlug == seed.genreSlug) s += 20;
+          if (t.artistName == seed.artistName) s += 15;
+        }
+        return s;
+      }
+      return score(b).compareTo(score(a));
+    });
+    return visible.take(limit).map((t) => _hydrateTrack(userId, t)).toList();
+  }
+
+  @override
+  Future<void> reportTrack({
+    required String userId,
+    required String trackId,
+    required String reason,
+  }) async {
+    _trackReports.add({
+      'id': 'rpt_${++_idSeq}',
+      'userId': userId,
+      'trackId': trackId,
+      'reason': reason,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    });
   }
 
   @override
@@ -837,9 +1302,14 @@ class InMemoryMusicRepository implements MusicRepository {
     required String trackId,
     required int playedMs,
     required String source,
+    bool skipped = false,
   }) async {
     final t = _tracks[trackId];
     if (t == null || !_canViewTrack(userId, t)) return;
+    if (skipped) {
+      _tracks[trackId] = t.copyWith(skipCount: t.skipCount + 1);
+      return;
+    }
     if (playedMs >= 10000) {
       _tracks[trackId] = t.copyWith(playCount: t.playCount + 1);
     }
@@ -1121,6 +1591,42 @@ class InMemoryMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<PlaylistMutationResult> reorderPlaylistTracks({
+    required String userId,
+    required String playlistId,
+    required List<String> trackIds,
+  }) async {
+    final state = _playlists[playlistId];
+    if (state == null) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    if (state.ownerId != userId || state.isEditorial) {
+      return const PlaylistMutationResult(status: MutationStatus.forbidden);
+    }
+    final existingSet = state.trackIds.toSet();
+    final reordered = <String>[];
+    final seen = <String>{};
+    for (final id in trackIds) {
+      if (existingSet.contains(id) && seen.add(id)) {
+        reordered.add(id);
+      }
+    }
+    for (final id in state.trackIds) {
+      if (seen.add(id)) {
+        reordered.add(id);
+      }
+    }
+    state.trackIds
+      ..clear()
+      ..addAll(reordered);
+    state.displayTrackCount = state.trackIds.length;
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: _hydratePlaylist(userId, state, withTracks: true),
+    );
+  }
+
+  @override
   Future<PlaylistMutationResult> downloadPlaylist({
     required String userId,
     required String playlistId,
@@ -1220,6 +1726,7 @@ class InMemoryMusicRepository implements MusicRepository {
       hostDisplayName: host?.displayName ?? 'Host',
       isActive: state.isActive,
       isJoined: state.memberIds.contains(viewerUserId),
+      allowMemberControl: state.allowMemberControl,
       isPlaying: current != null && state.isPlaying,
       positionMs: state.positionMs,
       updatedAt: state.updatedAt.toUtc().toIso8601String(),
@@ -1400,6 +1907,13 @@ class InMemoryMusicRepository implements MusicRepository {
     if (!room.memberIds.contains(userId)) {
       return const RoomMutationResult(status: MutationStatus.forbidden);
     }
+    if (!room.allowMemberControl && room.hostUserId != userId) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'HOST_ONLY_CONTROL',
+        errorMessage: 'Chỉ chủ phòng mới được điều khiển phát nhạc (trừ khi bật chế độ mọi người cùng điều khiển).',
+      );
+    }
     if (trackId != null) {
       final track = _tracks[trackId];
       if (track == null) {
@@ -1461,6 +1975,421 @@ class InMemoryMusicRepository implements MusicRepository {
       room: _hydrateRoom(userId, room),
     );
   }
+
+  @override
+  Future<RoomMutationResult> updateListeningRoom({
+    required String userId,
+    required String roomId,
+    String? name,
+    bool? allowMemberControl,
+    String? newHostUserId,
+  }) async {
+    final room = _rooms[roomId];
+    if (room == null || !room.isActive) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    if (room.hostUserId != userId) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'HOST_REQUIRED',
+        errorMessage: 'Chỉ chủ phòng mới được chỉnh sửa cài đặt phòng.',
+      );
+    }
+    if (name != null && name.trim().isNotEmpty) {
+      room.name = name.trim();
+    }
+    if (allowMemberControl != null) {
+      room.allowMemberControl = allowMemberControl;
+    }
+    if (newHostUserId != null && newHostUserId.trim().isNotEmpty) {
+      final candidate = newHostUserId.trim();
+      if (!room.memberIds.contains(candidate)) {
+        return const RoomMutationResult(
+          status: MutationStatus.conflict,
+          errorCode: 'TARGET_NOT_MEMBER',
+          errorMessage: 'Người nhận quyền chủ phòng phải đang ở trong phòng.',
+        );
+      }
+      room.hostUserId = candidate;
+    }
+    room.updatedAt = DateTime.now().toUtc();
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> deleteListeningRoom({
+    required String userId,
+    required String roomId,
+  }) async {
+    final room = _rooms[roomId];
+    if (room == null || !room.isActive) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    if (room.hostUserId != userId) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'HOST_REQUIRED',
+        errorMessage: 'Chỉ chủ phòng mới được xóa/đóng phòng.',
+      );
+    }
+    room.isActive = false;
+    room.isPlaying = false;
+    room.memberIds.clear();
+    room.updatedAt = DateTime.now().toUtc();
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: _hydrateRoom(userId, room),
+    );
+  }
+
+  @override
+  Future<AdminDashboardStats> getAdminDashboardStats() async {
+    final uploaded = _tracks.values.toList();
+    final external = _externalTracksCache.values.toList();
+    final publicUploaded = uploaded.where((t) => t.visibility == 'public').length;
+    final privateUploaded = uploaded.length - publicUploaded;
+
+    final bySource = <String, int>{'upload': uploaded.length};
+    final byGenre = <String, int>{};
+
+    var totalAudioBytes = 0;
+    var totalPlays = 0;
+    var totalDownloads = 0;
+    for (final t in uploaded) {
+      totalAudioBytes += t.fileSizeBytes;
+      totalPlays += t.playCount;
+      totalDownloads += t.downloadCount;
+      final g = t.genreSlug.isEmpty ? 'other' : t.genreSlug;
+      byGenre[g] = (byGenre[g] ?? 0) + 1;
+    }
+    for (final t in external) {
+      final src = t.sourceType.isEmpty ? 'external' : t.sourceType;
+      bySource[src] = (bySource[src] ?? 0) + 1;
+      final g = t.genreSlug.isEmpty ? 'other' : t.genreSlug;
+      byGenre[g] = (byGenre[g] ?? 0) + 1;
+    }
+
+    var totalWallpaperBytes = 0;
+    for (final list in _userWallpapers.values) {
+      for (final w in list) {
+        totalWallpaperBytes += w.fileSizeBytes;
+      }
+    }
+
+    var plusUsers = 0;
+    var verifiedUsers = 0;
+    var adminUsers = 0;
+    for (final u in _users.values) {
+      if (u.planTier == 'plus') plusUsers++;
+      if (u.emailVerified) verifiedUsers++;
+      if (u.role == 'admin') adminUsers++;
+    }
+
+    var pendingOrders = 0;
+    var paidOrders = 0;
+    var totalRevenueVnd = 0;
+    for (final o in _paymentOrders.values) {
+      if (o.status == 'awaiting_review' || o.status == 'pending') pendingOrders++;
+      if (o.status == 'paid') {
+        paidOrders++;
+        totalRevenueVnd += o.amountVnd;
+      }
+    }
+
+    final recentUploaded = [...uploaded]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    return AdminDashboardStats(
+      totalTracks: uploaded.length + external.length,
+      uploadedTracksCount: uploaded.length,
+      publicUploadedTracksCount: publicUploaded,
+      privateUploadedTracksCount: privateUploaded,
+      externalTracksCount: external.length,
+      tracksBySource: bySource,
+      tracksByGenre: byGenre,
+      totalUsers: _users.length,
+      plusUsers: plusUsers,
+      verifiedUsers: verifiedUsers,
+      adminUsers: adminUsers,
+      totalPlaylists: _playlists.length,
+      activeRoomsCount: _rooms.values.where((r) => r.isActive).length,
+      pendingPaymentOrdersCount: pendingOrders,
+      paidOrdersCount: paidOrders,
+      totalRevenueVnd: totalRevenueVnd,
+      totalReportsCount: _trackReports.length,
+      totalAudioBytes: totalAudioBytes,
+      totalWallpaperBytes: totalWallpaperBytes,
+      totalPlays: totalPlays,
+      totalDownloads: totalDownloads,
+      recentUploadedTracks: recentUploaded.take(6).toList(),
+    );
+  }
+
+  @override
+  Future<UserListeningInsights> getUserListeningInsights(
+    String userId, {
+    int days = 30,
+  }) async {
+    final user = _users[userId];
+    final cutoff = days > 0 ? DateTime.now().toUtc().subtract(Duration(days: days)) : null;
+    final entries = (_listeningHistory[userId] ?? const <ListeningHistoryEntry>[])
+        .where((e) {
+          if (cutoff == null) return true;
+          final dt = DateTime.tryParse(e.playedAt);
+          return dt == null || !dt.toUtc().isBefore(cutoff);
+        })
+        .toList();
+
+    final trackCounts = <String, int>{};
+    final artistCounts = <String, int>{};
+    final genreCounts = <String, int>{};
+    final hourCounts = <int, int>{};
+    var totalMs = 0;
+
+    for (final e in entries) {
+      final tid = e.track.id;
+      trackCounts[tid] = (trackCounts[tid] ?? 0) + 1;
+      artistCounts[e.track.artistName] = (artistCounts[e.track.artistName] ?? 0) + 1;
+      genreCounts[e.track.genreSlug] = (genreCounts[e.track.genreSlug] ?? 0) + 1;
+      totalMs += e.playedMs > 0 ? e.playedMs : 30000;
+      final dt = DateTime.tryParse(e.playedAt)?.toLocal();
+      if (dt != null) {
+        hourCounts[dt.hour] = (hourCounts[dt.hour] ?? 0) + 1;
+      }
+    }
+
+    final sortedArtists = artistCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedGenres = genreCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedHours = hourCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedTrackIds = trackCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final topTracks = <TrackItem>[];
+    for (final kv in sortedTrackIds.take(5)) {
+      final raw = _tracks[kv.key];
+      if (raw != null && _canViewTrack(userId, raw)) {
+        topTracks.add(_hydrateTrack(userId, raw));
+      }
+    }
+
+    final peakHour = sortedHours.isNotEmpty ? sortedHours.first.key : 21;
+    final totalMinutes = totalMs > 0 ? (totalMs / 60000).ceil() : 0;
+
+    return UserListeningInsights(
+      periodDays: days,
+      totalPlays: entries.length,
+      totalMinutes: totalMinutes,
+      uniqueTracksCount: trackCounts.length,
+      topGenre: sortedGenres.isNotEmpty ? sortedGenres.first.key : 'indie-viet',
+      peakHour: peakHour,
+      peakHourLabel: UserListeningInsights.formatPeakHourLabel(peakHour),
+      likedCount: user?.likedTrackIds.length ?? 0,
+      downloadedCount: user?.downloadedTrackIds.length ?? 0,
+      topArtists: sortedArtists
+          .take(5)
+          .map((e) => TopArtistStat(artistName: e.key, playCount: e.value))
+          .toList(),
+      topTracks: topTracks,
+    );
+  }
+
+  final Map<String, List<UserWallpaperItem>> _userWallpapers = {};
+  final Map<String, UserWallpaperSettings> _userWallpaperSettings = {};
+  final Map<String, TrackItem> _externalTracksCache = {};
+
+  @override
+  Future<UserWallpapersPayload> getUserWallpapers(String userId) async {
+    final items = List<UserWallpaperItem>.from(_userWallpapers[userId] ?? const []);
+    final settings =
+        _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    return UserWallpapersPayload(settings: settings, items: items);
+  }
+
+  @override
+  Future<UserWallpaperItem?> getWallpaperById(String wallpaperId) async {
+    for (final list in _userWallpapers.values) {
+      for (final item in list) {
+        if (item.id == wallpaperId) return item;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<UserWallpaperItem> createUserWallpaper({
+    required String wallpaperId,
+    required String userId,
+    required String name,
+    required String mediaType,
+    required String mimeType,
+    required String filePath,
+    required int fileSizeBytes,
+  }) async {
+    final created = UserWallpaperItem(
+      id: wallpaperId,
+      userId: userId,
+      name: name,
+      mediaType: mediaType,
+      mimeType: mimeType,
+      filePath: filePath,
+      fileSizeBytes: fileSizeBytes,
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    final list = _userWallpapers.putIfAbsent(userId, () => <UserWallpaperItem>[]);
+    list.insert(0, created);
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    _userWallpaperSettings[userId] = prev.copyWith(
+      activeWallpaperId: wallpaperId,
+      motionEnabled: mediaType == 'video' ? true : prev.motionEnabled,
+    );
+    return created;
+  }
+
+  @override
+  Future<UserWallpaperItem?> renameUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+    required String name,
+  }) async {
+    final list = _userWallpapers[userId];
+    if (list == null) return null;
+    final idx = list.indexWhere((w) => w.id == wallpaperId);
+    if (idx == -1) return null;
+    final old = list[idx];
+    final updated = UserWallpaperItem(
+      id: old.id,
+      userId: old.userId,
+      name: name,
+      mediaType: old.mediaType,
+      mimeType: old.mimeType,
+      filePath: old.filePath,
+      fileSizeBytes: old.fileSizeBytes,
+      createdAt: old.createdAt,
+    );
+    list[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<UserWallpaperItem?> deleteUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+  }) async {
+    final list = _userWallpapers[userId];
+    if (list == null) return null;
+    final idx = list.indexWhere((w) => w.id == wallpaperId);
+    if (idx == -1) return null;
+    final removed = list.removeAt(idx);
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    if (prev.activeWallpaperId == wallpaperId) {
+      _userWallpaperSettings[userId] = prev.copyWith(
+        activeWallpaperId: list.isNotEmpty ? list.first.id : 'none',
+      );
+    }
+    return removed;
+  }
+
+  @override
+  Future<List<UserWallpaperItem>> clearUserWallpapers(String userId) async {
+    final removed = List<UserWallpaperItem>.from(_userWallpapers[userId] ?? const []);
+    _userWallpapers[userId] = <UserWallpaperItem>[];
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    if (removed.any((w) => w.id == prev.activeWallpaperId)) {
+      _userWallpaperSettings[userId] = prev.copyWith(activeWallpaperId: 'none');
+    }
+    return removed;
+  }
+
+  @override
+  Future<UserWallpaperSettings> updateUserWallpaperSettings({
+    required String userId,
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) async {
+    final prev = _userWallpaperSettings[userId] ?? const UserWallpaperSettings();
+    final next = prev.copyWith(
+      activeWallpaperId: activeWallpaperId,
+      tone: tone,
+      fitMode: fitMode,
+      motionEnabled: motionEnabled,
+      dimOpacity: dimOpacity,
+      blurSigma: blurSigma,
+      glassOpacity: glassOpacity?.clamp(0.10, 0.85),
+    );
+    _userWallpaperSettings[userId] = next;
+    return next;
+  }
+
+  @override
+  Future<void> upsertExternalTracks(List<TrackItem> tracks) async {
+    for (final t in tracks) {
+      if (t.id.trim().isEmpty) continue;
+      _externalTracksCache[t.id] = t;
+    }
+  }
+
+  @override
+  Future<List<TrackItem>> searchExternalTracks({
+    required String query,
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    final q = _foldVi(query.trim());
+    final cleanGenre = (genreSlug ?? '').trim().toLowerCase();
+    final matches = _externalTracksCache.values.where((t) {
+      if (sourceType != null &&
+          sourceType.trim().isNotEmpty &&
+          t.sourceType != sourceType.trim()) {
+        return false;
+      }
+      if (cleanGenre.isNotEmpty &&
+          cleanGenre != 'all' &&
+          t.genreSlug.toLowerCase() != cleanGenre) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return _foldVi(t.title).contains(q) ||
+          _foldVi(t.artistName).contains(q) ||
+          _foldVi(t.albumTitle).contains(q) ||
+          _foldVi(t.genreSlug).contains(q);
+    }).toList();
+    matches.sort((a, b) => b.playCount.compareTo(a.playCount));
+    return matches.take(limit.clamp(1, 50)).toList();
+  }
+
+  @override
+  Future<List<TrackItem>> getExternalTracks({
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    return searchExternalTracks(
+      query: '',
+      sourceType: sourceType,
+      genreSlug: genreSlug,
+      limit: limit,
+    );
+  }
 }
 
 class _ListeningRoomState {
@@ -1474,8 +2403,9 @@ class _ListeningRoomState {
 
   final String id;
   final String code;
-  final String name;
+  String name;
   String hostUserId;
+  bool allowMemberControl = false;
   bool isActive = true;
   String? currentTrackId;
   bool isPlaying = false;
@@ -1515,6 +2445,8 @@ class _UserState {
   int sleepTimerMinutes;
   bool wifiOnlyDownload;
   bool normalizeVolume;
+  String role = 'user';
+  bool emailVerified = false;
   final Set<String> likedTrackIds;
   final Set<String> downloadedTrackIds;
   final Map<String, int> downloadCounts = <String, int>{};

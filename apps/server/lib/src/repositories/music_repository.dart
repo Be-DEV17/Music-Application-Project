@@ -81,6 +81,30 @@ abstract class MusicRepository {
     required String currentPasswordHash,
     required String newPasswordHash,
   });
+  /// Directly replaces stored password hash (used for transparent PBKDF2 re-hash & OTP reset).
+  Future<bool> setUserPasswordHash({
+    required String userId,
+    required String newPasswordHash,
+  });
+  Future<UserProfile?> setUserRole({
+    required String userId,
+    required String role,
+  });
+  Future<UserProfile?> setUserEmailVerified({
+    required String userId,
+    required bool verified,
+  });
+  Future<void> createOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+    required DateTime expiresAt,
+  });
+  Future<bool> consumeOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+  });
   Future<UserProfile?> updateUserSettings({
     required String userId,
     String? audioQuality,
@@ -108,8 +132,41 @@ abstract class MusicRepository {
     String paymentMethod = 'vietqr',
   });
   Future<PaymentOrder?> getPaymentOrder(String userId, String orderId);
+  Future<PaymentOrder?> getPaymentOrderById(String orderId);
+  Future<List<PaymentOrder>> listUserPaymentOrders(String userId);
+  Future<List<PaymentOrder>> listAdminPaymentOrders({String? status});
+  Future<PaymentOrderMutationResult> submitPaymentOrderProof({
+    required String userId,
+    required String orderId,
+    required String reference,
+    String note = '',
+    String? proofImagePath,
+  });
+  Future<PaymentOrderMutationResult> approvePaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  });
+  Future<PaymentOrderMutationResult> rejectPaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  });
+  Future<PaymentOrderMutationResult> confirmPaymentOrderByWebhook({
+    required String orderId,
+    required int amountVnd,
+    required String transId,
+  });
   Future<PaymentOrderMutationResult> confirmPaymentOrder(String userId, String orderId);
   Future<PaymentOrderMutationResult> cancelPaymentOrder(String userId, String orderId);
+  Future<MomoPaymentConfig> getMomoPaymentConfig();
+  Future<MomoPaymentConfig> updateMomoPaymentConfig({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+    bool? hasCustomQrImage,
+  });
 
   // --- Discover & Notifications ---
   Future<DiscoverPayload> getDiscover({
@@ -163,6 +220,8 @@ abstract class MusicRepository {
     required String visibility,
     required String genreSlug,
     required List<String> moodTags,
+    String? coverUrl,
+    List<LyricLine> lyrics = const [],
   });
   Future<TrackMutationResult> updateTrackMetadata({
     required String userId,
@@ -172,14 +231,28 @@ abstract class MusicRepository {
     String? albumTitle,
     String? visibility,
     String? genreSlug,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   });
   Future<TrackMutationResult> deleteUploadedTrack(String userId, String trackId);
   Future<List<LyricLine>> getTrackLyrics(String trackId);
+  Future<void> saveCachedTrackLyrics(String trackId, List<LyricLine> lyrics);
+  Future<List<TrackItem>> getRadioTracks({
+    required String userId,
+    required String seedTrackId,
+    int limit = 15,
+  });
+  Future<void> reportTrack({
+    required String userId,
+    required String trackId,
+    required String reason,
+  });
   Future<void> recordPlayEvent({
     required String userId,
     required String trackId,
     required int playedMs,
     required String source,
+    bool skipped = false,
   });
   Future<List<ListeningHistoryEntry>> getListeningHistory(String userId, {int limit = 20});
   Future<ArtistItem?> getArtist(String userId, String artistId);
@@ -222,6 +295,11 @@ abstract class MusicRepository {
     required String userId,
     required String playlistId,
     required String trackId,
+  });
+  Future<PlaylistMutationResult> reorderPlaylistTracks({
+    required String userId,
+    required String playlistId,
+    required List<String> trackIds,
   });
   Future<PlaylistMutationResult> downloadPlaylist({
     required String userId,
@@ -268,5 +346,72 @@ abstract class MusicRepository {
     required String userId,
     required String roomId,
     required String message,
+  });
+  Future<RoomMutationResult> updateListeningRoom({
+    required String userId,
+    required String roomId,
+    String? name,
+    bool? allowMemberControl,
+    String? newHostUserId,
+  });
+  Future<RoomMutationResult> deleteListeningRoom({
+    required String userId,
+    required String roomId,
+  });
+
+  // --- Admin Analytics Dashboard ---
+  Future<AdminDashboardStats> getAdminDashboardStats();
+
+  // --- Dream Wrapped / User Listening Insights ---
+  Future<UserListeningInsights> getUserListeningInsights(
+    String userId, {
+    int days = 30,
+  });
+
+  // --- User Wallpapers & Personalization Sync (Full CRUD) ---
+  Future<UserWallpapersPayload> getUserWallpapers(String userId);
+  Future<UserWallpaperItem?> getWallpaperById(String wallpaperId);
+  Future<UserWallpaperItem> createUserWallpaper({
+    required String wallpaperId,
+    required String userId,
+    required String name,
+    required String mediaType,
+    required String mimeType,
+    required String filePath,
+    required int fileSizeBytes,
+  });
+  Future<UserWallpaperItem?> renameUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+    required String name,
+  });
+  Future<UserWallpaperItem?> deleteUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+  });
+  Future<List<UserWallpaperItem>> clearUserWallpapers(String userId);
+  Future<UserWallpaperSettings> updateUserWallpaperSettings({
+    required String userId,
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  });
+
+  // External catalog database sync (Spotify / Jamendo)
+  Future<void> upsertExternalTracks(List<TrackItem> tracks);
+  Future<List<TrackItem>> searchExternalTracks({
+    required String query,
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  });
+  Future<List<TrackItem>> getExternalTracks({
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
   });
 }

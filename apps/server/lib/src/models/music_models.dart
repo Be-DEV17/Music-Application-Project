@@ -14,6 +14,8 @@ class UserProfile {
     required this.sleepTimerMinutes,
     this.wifiOnlyDownload = true,
     this.normalizeVolume = true,
+    this.role = 'user',
+    this.emailVerified = false,
   });
 
   final String id;
@@ -29,6 +31,10 @@ class UserProfile {
   final int sleepTimerMinutes;
   final bool wifiOnlyDownload;
   final bool normalizeVolume;
+  final String role;
+  final bool emailVerified;
+
+  bool get isAdmin => role == 'admin';
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -36,6 +42,9 @@ class UserProfile {
         'handle': handle,
         'displayName': displayName,
         'avatarUrl': avatarUrl,
+        'role': role,
+        'isAdmin': isAdmin,
+        'emailVerified': emailVerified,
         'stats': {
           'playlistCount': playlistCount,
           'likedTrackCount': likedTrackCount,
@@ -108,6 +117,39 @@ class LyricLine {
   final String line;
 
   Map<String, dynamic> toJson() => {'timeMs': timeMs, 'line': line};
+
+  /// Parses either `[mm:ss.xx] line` LRC format or plain line-by-line lyrics.
+  static List<LyricLine> parseLyricsText(String raw, {int defaultStepMs = 4000}) {
+    final lrcRegex = RegExp(r'^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$');
+    final lines = raw
+        .split(RegExp(r'\r?\n'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty);
+    final result = <LyricLine>[];
+    var fallbackTime = 0;
+    for (final rawLine in lines) {
+      final match = lrcRegex.firstMatch(rawLine);
+      if (match != null) {
+        final min = int.tryParse(match.group(1) ?? '0') ?? 0;
+        final sec = int.tryParse(match.group(2) ?? '0') ?? 0;
+        final fracRaw = match.group(3) ?? '0';
+        final millis = fracRaw.length == 3
+            ? (int.tryParse(fracRaw) ?? 0)
+            : (int.tryParse(fracRaw.padRight(2, '0')) ?? 0) * 10;
+        final text = (match.group(4) ?? '').trim();
+        if (text.isNotEmpty) {
+          result.add(
+            LyricLine(timeMs: min * 60000 + sec * 1000 + millis, line: text),
+          );
+        }
+      } else {
+        result.add(LyricLine(timeMs: fallbackTime, line: rawLine));
+        fallbackTime += defaultStepMs;
+      }
+    }
+    result.sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    return result;
+  }
 }
 
 class TrackItem {
@@ -134,8 +176,10 @@ class TrackItem {
     this.visibility = 'private',
     this.createdAt = '',
     this.downloadCount = 0,
+    this.skipCount = 0,
     this.sourceType = 'upload',
     this.externalStreamUrl = '',
+    this.externalUrl = '',
   });
 
   final String id;
@@ -157,11 +201,13 @@ class TrackItem {
   final List<String> moodTags;
   final int playCount;
   final int downloadCount;
+  final int skipCount;
   final bool isLiked;
   final bool isDownloaded;
   final List<LyricLine> lyrics;
   final String sourceType;
   final String externalStreamUrl;
+  final String externalUrl;
 
   TrackItem copyWith({
     String? title,
@@ -174,6 +220,9 @@ class TrackItem {
     bool? isDownloaded,
     int? playCount,
     int? downloadCount,
+    int? skipCount,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   }) =>
       TrackItem(
         id: id,
@@ -190,16 +239,18 @@ class TrackItem {
         fileSizeBytes: fileSizeBytes,
         visibility: visibility ?? this.visibility,
         createdAt: createdAt,
-        coverUrl: coverUrl,
+        coverUrl: coverUrl ?? this.coverUrl,
         genreSlug: genreSlug ?? this.genreSlug,
         moodTags: moodTags ?? this.moodTags,
         playCount: playCount ?? this.playCount,
         downloadCount: downloadCount ?? this.downloadCount,
+        skipCount: skipCount ?? this.skipCount,
         isLiked: isLiked ?? this.isLiked,
         isDownloaded: isDownloaded ?? this.isDownloaded,
-        lyrics: lyrics,
+        lyrics: lyrics ?? this.lyrics,
         sourceType: sourceType,
         externalStreamUrl: externalStreamUrl,
+        externalUrl: externalUrl,
       );
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
@@ -222,10 +273,12 @@ class TrackItem {
         'moodTags': moodTags,
         'playCount': playCount,
         'downloadCount': downloadCount,
+        'skipCount': skipCount,
         'isLiked': isLiked,
         'isDownloaded': isDownloaded,
         'sourceType': sourceType,
         'externalStreamUrl': externalStreamUrl,
+        'externalUrl': externalUrl,
       };
 }
 
@@ -483,6 +536,7 @@ class DiscoverPayload {
     this.recentlyPlayed = const [],
     this.recommendedTracks = const [],
     this.topDownloadedTracks = const [],
+    this.trendingPublicTracks = const [],
   });
 
   final List<MoodChip> moods;
@@ -492,6 +546,7 @@ class DiscoverPayload {
   final List<TrackItem> recentlyPlayed;
   final List<TrackItem> recommendedTracks;
   final List<TrackItem> topDownloadedTracks;
+  final List<TrackItem> trendingPublicTracks;
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
         'moods': moods.map((m) => m.toJson()).toList(),
@@ -515,6 +570,8 @@ class DiscoverPayload {
             recommendedTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
         'topDownloadedTracks':
             topDownloadedTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+        'trendingPublicTracks':
+            trendingPublicTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
       };
 }
 
@@ -591,6 +648,14 @@ class PaymentOrder {
     required this.status,
     required this.expiresAt,
     this.paidAt,
+    this.proofReference = '',
+    this.proofNote = '',
+    this.proofImagePath = '',
+    this.reviewedBy = '',
+    this.reviewedAt,
+    this.reviewNote = '',
+    this.userEmail = '',
+    this.userDisplayName = '',
   });
 
   final String id;
@@ -607,10 +672,31 @@ class PaymentOrder {
   final String status;
   final String expiresAt;
   final String? paidAt;
+  final String proofReference;
+  final String proofNote;
+  final String proofImagePath;
+  final String reviewedBy;
+  final String? reviewedAt;
+  final String reviewNote;
+  final String userEmail;
+  final String userDisplayName;
 
   PaymentOrder copyWith({
     String? status,
     String? paidAt,
+    String? proofReference,
+    String? proofNote,
+    String? proofImagePath,
+    String? reviewedBy,
+    String? reviewedAt,
+    String? reviewNote,
+    String? userEmail,
+    String? userDisplayName,
+    String? qrPayload,
+    String? bankName,
+    String? accountNumber,
+    String? accountName,
+    String? transferContent,
   }) =>
       PaymentOrder(
         id: id,
@@ -619,17 +705,25 @@ class PaymentOrder {
         planName: planName,
         amountVnd: amountVnd,
         paymentMethod: paymentMethod,
-        qrPayload: qrPayload,
-        bankName: bankName,
-        accountNumber: accountNumber,
-        accountName: accountName,
-        transferContent: transferContent,
+        qrPayload: qrPayload ?? this.qrPayload,
+        bankName: bankName ?? this.bankName,
+        accountNumber: accountNumber ?? this.accountNumber,
+        accountName: accountName ?? this.accountName,
+        transferContent: transferContent ?? this.transferContent,
         status: status ?? this.status,
         expiresAt: expiresAt,
         paidAt: paidAt ?? this.paidAt,
+        proofReference: proofReference ?? this.proofReference,
+        proofNote: proofNote ?? this.proofNote,
+        proofImagePath: proofImagePath ?? this.proofImagePath,
+        reviewedBy: reviewedBy ?? this.reviewedBy,
+        reviewedAt: reviewedAt ?? this.reviewedAt,
+        reviewNote: reviewNote ?? this.reviewNote,
+        userEmail: userEmail ?? this.userEmail,
+        userDisplayName: userDisplayName ?? this.userDisplayName,
       );
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({String? origin}) => {
         'id': id,
         'userId': userId,
         'planCode': planCode,
@@ -644,6 +738,66 @@ class PaymentOrder {
         'status': status,
         'expiresAt': expiresAt,
         'paidAt': paidAt,
+        'proofReference': proofReference,
+        'proofNote': proofNote,
+        'hasProofImage': proofImagePath.isNotEmpty,
+        'proofImageUrl': (proofImagePath.isNotEmpty && origin != null)
+            ? '$origin/api/v1/subscriptions/qr-orders/$id/proof'
+            : '',
+        'reviewedBy': reviewedBy,
+        'reviewedAt': reviewedAt,
+        'reviewNote': reviewNote,
+        if (userEmail.isNotEmpty) 'userEmail': userEmail,
+        if (userDisplayName.isNotEmpty) 'userDisplayName': userDisplayName,
+      };
+}
+
+class MomoPaymentConfig {
+  const MomoPaymentConfig({
+    this.mode = 'personal_qr',
+    this.walletName = 'DREAM MUSIC',
+    this.walletPhone = '0900000000',
+    this.instructions =
+        'Mở ứng dụng MoMo -> Quét mã QR -> Nhập đúng số tiền và nội dung chuyển khoản -> Bấm "Tôi đã chuyển khoản".',
+    this.hasCustomQrImage = false,
+    this.updatedAt = '',
+  });
+
+  final String mode; // 'personal_qr' | 'business_ipn'
+  final String walletName;
+  final String walletPhone;
+  final String instructions;
+  final bool hasCustomQrImage;
+  final String updatedAt;
+
+  MomoPaymentConfig copyWith({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+    bool? hasCustomQrImage,
+    String? updatedAt,
+  }) =>
+      MomoPaymentConfig(
+        mode: mode ?? this.mode,
+        walletName: walletName ?? this.walletName,
+        walletPhone: walletPhone ?? this.walletPhone,
+        instructions: instructions ?? this.instructions,
+        hasCustomQrImage: hasCustomQrImage ?? this.hasCustomQrImage,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+
+  Map<String, dynamic> toJson({required String origin, bool hasQrImage = false}) => {
+        'mode': mode,
+        'walletName': walletName,
+        'walletPhone': walletPhone,
+        'instructions': instructions,
+        'hasCustomQrImage': hasCustomQrImage,
+        'hasQrImage': hasCustomQrImage || hasQrImage,
+        'qrImageUrl': (hasCustomQrImage || hasQrImage)
+            ? '$origin/api/v1/subscriptions/momo-qr${updatedAt.isNotEmpty ? '?v=${Uri.encodeComponent(updatedAt)}' : ''}'
+            : '',
+        'updatedAt': updatedAt,
       };
 }
 
@@ -746,6 +900,7 @@ class ListeningRoom {
     required this.messages,
     this.availableTracks = const [],
     this.isJoined = false,
+    this.allowMemberControl = false,
   });
 
   final String id;
@@ -763,6 +918,7 @@ class ListeningRoom {
   final List<ListeningRoomMessage> messages;
   final List<TrackItem> availableTracks;
   final bool isJoined;
+  final bool allowMemberControl;
 
   Map<String, dynamic> toJson({String? viewerUserId}) => {
         'id': id,
@@ -772,6 +928,7 @@ class ListeningRoom {
         'hostDisplayName': hostDisplayName,
         'isActive': isActive,
         'isJoined': isJoined,
+        'allowMemberControl': allowMemberControl,
         'isPlaying': isPlaying,
         'positionMs': positionMs,
         'updatedAt': updatedAt,
@@ -782,5 +939,248 @@ class ListeningRoom {
             availableTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
         'members': members.map((m) => m.toJson()).toList(),
         'messages': messages.map((m) => m.toJson()).toList(),
+      };
+}
+
+class TopArtistStat {
+  const TopArtistStat({
+    required this.artistName,
+    required this.playCount,
+  });
+
+  final String artistName;
+  final int playCount;
+
+  Map<String, dynamic> toJson() => {
+        'artistName': artistName,
+        'playCount': playCount,
+      };
+}
+
+class UserListeningInsights {
+  const UserListeningInsights({
+    required this.periodDays,
+    required this.totalPlays,
+    required this.totalMinutes,
+    required this.uniqueTracksCount,
+    required this.topGenre,
+    required this.peakHour,
+    required this.peakHourLabel,
+    required this.likedCount,
+    required this.downloadedCount,
+    required this.topArtists,
+    required this.topTracks,
+  });
+
+  final int periodDays;
+  final int totalPlays;
+  final int totalMinutes;
+  final int uniqueTracksCount;
+  final String topGenre;
+  final int peakHour;
+  final String peakHourLabel;
+  final int likedCount;
+  final int downloadedCount;
+  final List<TopArtistStat> topArtists;
+  final List<TrackItem> topTracks;
+
+  static String formatPeakHourLabel(int hour) {
+    if (hour >= 5 && hour < 11) return 'Buổi sáng (${hour}h)';
+    if (hour >= 11 && hour < 14) return 'Giờ trưa (${hour}h)';
+    if (hour >= 14 && hour < 18) return 'Buổi chiều (${hour}h)';
+    if (hour >= 18 && hour < 22) return 'Buổi tối (${hour}h)';
+    return 'Đêm khuya (${hour}h)';
+  }
+
+  Map<String, dynamic> toJson({String? viewerUserId}) => {
+        'periodDays': periodDays,
+        'totalPlays': totalPlays,
+        'totalMinutes': totalMinutes,
+        'uniqueTracksCount': uniqueTracksCount,
+        'topGenre': topGenre,
+        'peakHour': peakHour,
+        'peakHourLabel': peakHourLabel,
+        'likedCount': likedCount,
+        'downloadedCount': downloadedCount,
+        'topArtists': topArtists.map((a) => a.toJson()).toList(),
+        'topTracks': topTracks.map((t) => t.toJson(viewerUserId: viewerUserId)).toList(),
+      };
+}
+
+class UserWallpaperItem {
+  const UserWallpaperItem({
+    required this.id,
+    required this.userId,
+    required this.name,
+    required this.mediaType,
+    required this.mimeType,
+    required this.filePath,
+    required this.fileSizeBytes,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String name;
+  final String mediaType; // 'image' | 'video'
+  final String mimeType;
+  final String filePath;
+  final int fileSizeBytes;
+  final String createdAt;
+
+  bool get isVideo => mediaType == 'video';
+
+  Map<String, dynamic> toJson({required String origin}) => {
+        'id': id,
+        'name': name,
+        'mediaType': mediaType,
+        'isVideo': isVideo,
+        'mimeType': mimeType,
+        'fileSizeBytes': fileSizeBytes,
+        'mediaUrl': '$origin/api/v1/wallpapers/$id/media',
+        'createdAt': createdAt,
+      };
+}
+
+class UserWallpaperSettings {
+  const UserWallpaperSettings({
+    this.activeWallpaperId = 'none',
+    this.tone = 'obsidian',
+    this.fitMode = 'cover',
+    this.motionEnabled = true,
+    this.dimOpacity = 0.14,
+    this.blurSigma = 0.0,
+    this.glassOpacity = 0.42,
+  });
+
+  final String activeWallpaperId;
+  final String tone;
+  final String fitMode;
+  final bool motionEnabled;
+  final double dimOpacity;
+  final double blurSigma;
+  final double glassOpacity;
+
+  UserWallpaperSettings copyWith({
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) {
+    return UserWallpaperSettings(
+      activeWallpaperId: activeWallpaperId ?? this.activeWallpaperId,
+      tone: tone ?? this.tone,
+      fitMode: fitMode ?? this.fitMode,
+      motionEnabled: motionEnabled ?? this.motionEnabled,
+      dimOpacity: dimOpacity ?? this.dimOpacity,
+      blurSigma: blurSigma ?? this.blurSigma,
+      glassOpacity: glassOpacity ?? this.glassOpacity,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'activeWallpaperId': activeWallpaperId,
+        'tone': tone,
+        'fitMode': fitMode,
+        'motionEnabled': motionEnabled,
+        'dimOpacity': dimOpacity,
+        'blurSigma': blurSigma,
+        'glassOpacity': glassOpacity,
+      };
+}
+
+class UserWallpapersPayload {
+  const UserWallpapersPayload({
+    required this.settings,
+    required this.items,
+  });
+
+  final UserWallpaperSettings settings;
+  final List<UserWallpaperItem> items;
+
+  Map<String, dynamic> toJson({required String origin}) => {
+        'settings': settings.toJson(),
+        'items': items.map((w) => w.toJson(origin: origin)).toList(),
+      };
+}
+
+class AdminDashboardStats {
+  const AdminDashboardStats({
+    required this.totalTracks,
+    required this.uploadedTracksCount,
+    required this.publicUploadedTracksCount,
+    required this.privateUploadedTracksCount,
+    required this.externalTracksCount,
+    required this.tracksBySource,
+    required this.tracksByGenre,
+    required this.totalUsers,
+    required this.plusUsers,
+    required this.verifiedUsers,
+    required this.adminUsers,
+    required this.totalPlaylists,
+    required this.activeRoomsCount,
+    required this.pendingPaymentOrdersCount,
+    required this.paidOrdersCount,
+    required this.totalRevenueVnd,
+    required this.totalReportsCount,
+    required this.totalAudioBytes,
+    required this.totalWallpaperBytes,
+    required this.totalPlays,
+    required this.totalDownloads,
+    required this.recentUploadedTracks,
+    this.activeWsConnections = 0,
+  });
+
+  final int totalTracks;
+  final int uploadedTracksCount;
+  final int publicUploadedTracksCount;
+  final int privateUploadedTracksCount;
+  final int externalTracksCount;
+  final Map<String, int> tracksBySource;
+  final Map<String, int> tracksByGenre;
+  final int totalUsers;
+  final int plusUsers;
+  final int verifiedUsers;
+  final int adminUsers;
+  final int totalPlaylists;
+  final int activeRoomsCount;
+  final int pendingPaymentOrdersCount;
+  final int paidOrdersCount;
+  final int totalRevenueVnd;
+  final int totalReportsCount;
+  final int totalAudioBytes;
+  final int totalWallpaperBytes;
+  final int totalPlays;
+  final int totalDownloads;
+  final List<TrackItem> recentUploadedTracks;
+  final int activeWsConnections;
+
+  Map<String, dynamic> toJson({int? activeWsConnectionsOverride}) => {
+        'totalTracks': totalTracks,
+        'uploadedTracksCount': uploadedTracksCount,
+        'publicUploadedTracksCount': publicUploadedTracksCount,
+        'privateUploadedTracksCount': privateUploadedTracksCount,
+        'externalTracksCount': externalTracksCount,
+        'tracksBySource': tracksBySource,
+        'tracksByGenre': tracksByGenre,
+        'totalUsers': totalUsers,
+        'plusUsers': plusUsers,
+        'verifiedUsers': verifiedUsers,
+        'adminUsers': adminUsers,
+        'totalPlaylists': totalPlaylists,
+        'activeRoomsCount': activeRoomsCount,
+        'activeWsConnections': activeWsConnectionsOverride ?? activeWsConnections,
+        'pendingPaymentOrdersCount': pendingPaymentOrdersCount,
+        'paidOrdersCount': paidOrdersCount,
+        'totalRevenueVnd': totalRevenueVnd,
+        'totalReportsCount': totalReportsCount,
+        'totalAudioBytes': totalAudioBytes,
+        'totalWallpaperBytes': totalWallpaperBytes,
+        'totalPlays': totalPlays,
+        'totalDownloads': totalDownloads,
+        'recentUploadedTracks': recentUploadedTracks.map((t) => t.toJson()).toList(),
       };
 }

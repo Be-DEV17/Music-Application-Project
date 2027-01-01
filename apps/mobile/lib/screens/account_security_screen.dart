@@ -228,13 +228,13 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                             decoration: BoxDecoration(
-                              color: (user?.isPlus ?? false) ? DreamColors.lime : Colors.white12,
+                              color: (user?.isPlus ?? false) ? DreamColors.violet : Colors.white12,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
                               (user?.isPlus ?? false) ? 'Dream.plus' : 'Dream Free',
-                              style: TextStyle(
-                                color: (user?.isPlus ?? false) ? DreamColors.ink : Colors.white,
+                              style: const TextStyle(
+                                color: Colors.white,
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
                               ),
@@ -312,8 +312,8 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                         key: const Key('save_profile_btn'),
                         onPressed: _savingProfile ? null : _saveProfile,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: DreamColors.lime,
-                          foregroundColor: DreamColors.ink,
+                          backgroundColor: p.accent,
+                          foregroundColor: p.accentInk,
                           shape: const StadiumBorder(),
                           elevation: 0,
                         ),

@@ -1,12 +1,21 @@
 {
-    "name": "dream_music",
-    "short_name": "dream_music",
-    "start_url": ".",
+    "id": "/",
+    "name": "Dream Music",
+    "short_name": "Dream Music",
+    "start_url": "/",
+    "scope": "/",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "display_override": [
+        "window-controls-overlay",
+        "standalone"
+    ],
+    "background_color": "#0D0A18",
+    "theme_color": "#7C3AED",
+    "description": "Kho nhạc cá nhân & nghe nhạc trực tuyến tốc độ cao Dream Music.",
+    "categories": [
+        "music",
+        "entertainment"
+    ],
     "prefer_related_applications": false,
     "icons": [
         {

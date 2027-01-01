@@ -1,0 +1,55 @@
+# Dream Music Single-Origin HTTPS Reverse Proxy (Caddy 2)
+# Local dev: APP_DOMAIN=localhost, CADDY_TLS_ARG=internal
+# Production: APP_DOMAIN=music.yourdomain.com, CADDY_TLS_ARG=admin@yourdomain.com (auto Let's Encrypt)
+
+{$APP_DOMAIN:localhost} {
+	tls {$CADDY_TLS_ARG:internal}
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@api path /api/* /health
+	handle @api {
+		request_body {
+			max_size 120MB
+		}
+		reverse_proxy api:8080 {
+			flush_interval -1
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
+	handle {
+		reverse_proxy web:80
+	}
+}
+
+# Localhost-only HTTP entrypoint for external HTTPS tunnels (e.g. Cloudflare Tunnel)
+# Edge tunnel terminates public TLS and forwards Host + X-Forwarded-Proto: https here.
+:8081 {
+	encode zstd gzip
+
+	@api path /api/* /health
+	handle @api {
+		request_body {
+			max_size 120MB
+		}
+		reverse_proxy api:8080 {
+			flush_interval -1
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
+	handle {
+		reverse_proxy web:80
+	}
+}

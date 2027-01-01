@@ -1,14 +1,58 @@
 import 'dart:convert';
 import 'package:postgres/postgres.dart';
 import '../billing/dream_plans.dart';
+import '../billing/momo_payment_service.dart';
 import '../models/music_models.dart';
 import 'music_repository.dart';
+
+class _DiscoverCacheEntry {
+  const _DiscoverCacheEntry({
+    required this.payload,
+    required this.expiresAt,
+  });
+
+  final DiscoverPayload payload;
+  final DateTime expiresAt;
+}
 
 /// PostgreSQL-backed implementation of [MusicRepository] using `package:postgres`.
 class PostgresMusicRepository implements MusicRepository {
   PostgresMusicRepository(this._pool);
 
   final Pool _pool;
+  final Map<String, _DiscoverCacheEntry> _discoverCache = <String, _DiscoverCacheEntry>{};
+  bool _hasUnaccentExt = false;
+  static const Duration _discoverCacheTtl = Duration(seconds: 20);
+  static const int _maxDiscoverCacheEntries = 100;
+
+  void _invalidateDiscoverCache({String? userId, bool clearAll = false}) {
+    if (clearAll || userId == null || userId.isEmpty) {
+      _discoverCache.clear();
+      return;
+    }
+    final prefix = '$userId|';
+    _discoverCache.removeWhere((k, _) => k.startsWith(prefix));
+  }
+
+  List<TrackItem> _diversifyByArtist(List<TrackItem> ranked) {
+    if (ranked.length <= 2) return ranked;
+    final remaining = [...ranked];
+    final result = <TrackItem>[];
+    String? lastArtist;
+    while (remaining.isNotEmpty) {
+      var pickIdx = 0;
+      if (lastArtist != null) {
+        final altIdx = remaining.indexWhere((t) => t.artistName != lastArtist);
+        if (altIdx != -1) {
+          pickIdx = altIdx;
+        }
+      }
+      final picked = remaining.removeAt(pickIdx);
+      result.add(picked);
+      lastArtist = picked.artistName;
+    }
+    return result;
+  }
 
   static Future<PostgresMusicRepository> connect(String databaseUrl) async {
     final uri = Uri.parse(databaseUrl);
@@ -79,7 +123,34 @@ class PostgresMusicRepository implements MusicRepository {
       'ALTER TABLE tracks ADD COLUMN IF NOT EXISTS download_count INT NOT NULL DEFAULT 0',
     );
     await _pool.execute(
+      'ALTER TABLE tracks ADD COLUMN IF NOT EXISTS skip_count INT NOT NULL DEFAULT 0',
+    );
+    await _pool.execute(
+      "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'upload'",
+    );
+    await _pool.execute(
+      "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS external_stream_url TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
       'ALTER TABLE user_downloads ADD COLUMN IF NOT EXISTS download_count INT NOT NULL DEFAULT 1',
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS track_reports (
+        id TEXT PRIMARY KEY,
+        track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_listening_history_user_time ON listening_history (user_id, played_at DESC)',
+    );
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tracks_public_genre_created ON tracks (visibility, genre_slug, created_at DESC)',
+    );
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_user_downloads_user_count ON user_downloads (user_id, download_count DESC)',
     );
     await _pool.execute('''
       CREATE TABLE IF NOT EXISTS notifications (
@@ -101,6 +172,55 @@ class PostgresMusicRepository implements MusicRepository {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS user_wallpapers (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        media_type TEXT NOT NULL DEFAULT 'image',
+        mime_type TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        file_size_bytes BIGINT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_user_wallpapers_user_created ON user_wallpapers (user_id, created_at DESC)',
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS user_wallpaper_settings (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        active_wallpaper_id TEXT NOT NULL DEFAULT 'none',
+        tone TEXT NOT NULL DEFAULT 'obsidian',
+        fit_mode TEXT NOT NULL DEFAULT 'cover',
+        motion_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        dim_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.14,
+        blur_sigma DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        glass_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.42,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS external_tracks_cache (
+        id TEXT PRIMARY KEY,
+        source_type TEXT NOT NULL DEFAULT 'spotify',
+        title TEXT NOT NULL,
+        artist_id TEXT NOT NULL DEFAULT '',
+        artist_name TEXT NOT NULL,
+        album_id TEXT NOT NULL DEFAULT '',
+        album_title TEXT NOT NULL DEFAULT '',
+        duration_ms INT NOT NULL DEFAULT 180000,
+        cover_url TEXT NOT NULL DEFAULT '',
+        genre_slug TEXT NOT NULL DEFAULT 'v-pop',
+        external_stream_url TEXT NOT NULL DEFAULT '',
+        external_url TEXT NOT NULL DEFAULT '',
+        popularity INT NOT NULL DEFAULT 0,
+        synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_external_tracks_cache_source ON external_tracks_cache (source_type, synced_at DESC)',
+    );
     await _pool.execute('''
       CREATE TABLE IF NOT EXISTS payment_orders (
         id TEXT PRIMARY KEY,
@@ -150,6 +270,105 @@ class PostgresMusicRepository implements MusicRepository {
     await _pool.execute(
       'ALTER TABLE playlists ALTER COLUMN is_public SET DEFAULT FALSE',
     );
+    await _pool.execute(
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'",
+    );
+    await _pool.execute(
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE',
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS otp_challenges (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        consumed BOOLEAN NOT NULL DEFAULT FALSE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'CREATE INDEX IF NOT EXISTS idx_otp_challenges_email_purpose ON otp_challenges (LOWER(email), purpose, created_at DESC)',
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS bank_name TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS account_number TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS account_name TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS transfer_content TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS proof_reference TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS proof_note TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS proof_image_path TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS reviewed_by TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      'ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ',
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT ''",
+    );
+    await _pool.execute(
+      'ALTER TABLE payment_orders DROP CONSTRAINT IF EXISTS payment_orders_status_check',
+    );
+    await _pool.execute(
+      "ALTER TABLE payment_orders ADD CONSTRAINT payment_orders_status_check CHECK (status IN ('pending', 'awaiting_review', 'paid', 'rejected', 'expired', 'cancelled'))",
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS momo_payment_config (
+        id TEXT PRIMARY KEY DEFAULT 'default',
+        mode TEXT NOT NULL DEFAULT 'personal_qr',
+        wallet_name TEXT NOT NULL DEFAULT 'DREAM MUSIC',
+        wallet_phone TEXT NOT NULL DEFAULT '0900000000',
+        instructions TEXT NOT NULL DEFAULT 'Mở ứng dụng MoMo -> Quét mã QR -> Nhập đúng số tiền và nội dung chuyển khoản -> Bấm "Tôi đã chuyển khoản".',
+        has_custom_qr_image BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    await _pool.execute(
+      'ALTER TABLE listening_rooms ADD COLUMN IF NOT EXISTS allow_member_control BOOLEAN NOT NULL DEFAULT FALSE',
+    );
+    await _pool.execute('''
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        description TEXT NOT NULL DEFAULT '',
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    ''');
+    try {
+      await _pool.execute('CREATE EXTENSION IF NOT EXISTS unaccent');
+      await _pool.execute('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+      await _pool.execute(r'''
+        CREATE OR REPLACE FUNCTION dream_unaccent(text)
+        RETURNS text
+        LANGUAGE sql
+        IMMUTABLE
+        PARALLEL SAFE
+        STRICT
+        AS $$ SELECT unaccent('unaccent', $1); $$
+      ''');
+      await _pool.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tracks_trgm_unaccent ON tracks USING GIN (dream_unaccent(LOWER(title || ' ' || artist_name || ' ' || album_title)) gin_trgm_ops)",
+      );
+      await _pool.execute(
+        "CREATE INDEX IF NOT EXISTS idx_external_tracks_trgm_unaccent ON external_tracks_cache USING GIN (dream_unaccent(LOWER(title || ' ' || artist_name || ' ' || album_title)) gin_trgm_ops)",
+      );
+      _hasUnaccentExt = true;
+    } catch (_) {
+      _hasUnaccentExt = false;
+    }
     // Remove legacy mock tracks/playlists that have no physical audio file
     await _pool.execute(
       "DELETE FROM tracks WHERE owner_user_id IS NULL AND audio_path LIKE '/api/v1/tracks/%/audio'",
@@ -166,6 +385,8 @@ class PostgresMusicRepository implements MusicRepository {
     final rows = await _pool.execute(
       Sql.named('''
         SELECT u.id, u.email, u.handle, u.display_name, u.avatar_url, u.password_hash, u.plan_tier,
+               COALESCE(u.role, 'user') AS role,
+               COALESCE(u.email_verified, FALSE) AS email_verified,
                COALESCE(s.audio_quality, 'auto') AS audio_quality,
                COALESCE(s.sleep_timer_minutes, 0) AS sleep_timer_minutes,
                COALESCE(s.wifi_only_download, TRUE) AS wifi_only_download,
@@ -244,6 +465,8 @@ class PostgresMusicRepository implements MusicRepository {
     final rows = await _pool.execute(
       Sql.named('''
         SELECT u.id, u.email, u.handle, u.display_name, u.avatar_url, u.plan_tier,
+               COALESCE(u.role, 'user') AS role,
+               COALESCE(u.email_verified, FALSE) AS email_verified,
                COALESCE(s.audio_quality, 'auto') AS audio_quality,
                COALESCE(s.sleep_timer_minutes, 0) AS sleep_timer_minutes,
                COALESCE(s.wifi_only_download, TRUE) AS wifi_only_download,
@@ -303,6 +526,106 @@ class PostgresMusicRepository implements MusicRepository {
         'id': userId,
         'currentHash': currentPasswordHash,
         'newHash': newPasswordHash,
+      },
+    );
+    return res.affectedRows > 0;
+  }
+
+  @override
+  Future<bool> setUserPasswordHash({
+    required String userId,
+    required String newPasswordHash,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('UPDATE users SET password_hash = @newHash WHERE id = @id'),
+      parameters: {'id': userId, 'newHash': newPasswordHash},
+    );
+    return res.affectedRows > 0;
+  }
+
+  @override
+  Future<UserProfile?> setUserRole({
+    required String userId,
+    required String role,
+  }) async {
+    final safeRole = role == 'admin' ? 'admin' : 'user';
+    await _pool.execute(
+      Sql.named('UPDATE users SET role = @role WHERE id = @id'),
+      parameters: {'id': userId, 'role': safeRole},
+    );
+    return getUserProfile(userId);
+  }
+
+  @override
+  Future<UserProfile?> setUserEmailVerified({
+    required String userId,
+    required bool verified,
+  }) async {
+    await _pool.execute(
+      Sql.named('UPDATE users SET email_verified = @verified WHERE id = @id'),
+      parameters: {'id': userId, 'verified': verified},
+    );
+    return getUserProfile(userId);
+  }
+
+  @override
+  Future<void> createOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+    required DateTime expiresAt,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    await _pool.execute(
+      Sql.named('''
+        UPDATE otp_challenges
+        SET consumed = TRUE
+        WHERE LOWER(email) = @email AND purpose = @purpose AND consumed = FALSE
+      '''),
+      parameters: {'email': normalized, 'purpose': purpose},
+    );
+    final id = 'otp_${DateTime.now().microsecondsSinceEpoch}';
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO otp_challenges (id, email, purpose, code_hash, consumed, expires_at)
+        VALUES (@id, @email, @purpose, @codeHash, FALSE, @exp)
+      '''),
+      parameters: {
+        'id': id,
+        'email': normalized,
+        'purpose': purpose,
+        'codeHash': codeHash,
+        'exp': expiresAt.toUtc(),
+      },
+    );
+  }
+
+  @override
+  Future<bool> consumeOtpChallenge({
+    required String email,
+    required String purpose,
+    required String codeHash,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    final res = await _pool.execute(
+      Sql.named('''
+        UPDATE otp_challenges
+        SET consumed = TRUE
+        WHERE id = (
+          SELECT id FROM otp_challenges
+          WHERE LOWER(email) = @email
+            AND purpose = @purpose
+            AND code_hash = @codeHash
+            AND consumed = FALSE
+            AND expires_at > NOW()
+          ORDER BY created_at DESC
+          LIMIT 1
+        )
+      '''),
+      parameters: {
+        'email': normalized,
+        'purpose': purpose,
+        'codeHash': codeHash,
       },
     );
     return res.affectedRows > 0;
@@ -483,16 +806,38 @@ class PostgresMusicRepository implements MusicRepository {
     final plan = DreamSubscriptionCatalog.findPurchasablePlan(planCode);
     if (plan == null) return null;
 
+    final momoCfg = await getMomoPaymentConfig();
     final orderId = 'ord_${DateTime.now().microsecondsSinceEpoch}';
-    final qrPayload = DreamSubscriptionCatalog.buildVietQrPayload(
-      orderId: orderId,
-      amountVnd: plan.priceVnd,
-    );
+    final isMomo = paymentMethod == 'momo_qr' || paymentMethod == 'momo';
+    final transferContent = isMomo
+        ? 'DREAM ${orderId.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '')}'
+        : DreamSubscriptionCatalog.buildTransferContent(orderId);
+    final qrPayload = isMomo
+        ? MomoPaymentService.buildFallbackMomoQrPayload(
+            walletPhone: momoCfg.walletPhone,
+            amountVnd: plan.priceVnd,
+            transferContent: transferContent,
+          )
+        : DreamSubscriptionCatalog.buildVietQrPayload(
+            orderId: orderId,
+            amountVnd: plan.priceVnd,
+          );
+    final bankName = isMomo ? 'Ví MoMo' : DreamSubscriptionCatalog.bankName;
+    final accountNumber =
+        isMomo ? momoCfg.walletPhone : DreamSubscriptionCatalog.accountNumber;
+    final accountName =
+        isMomo ? momoCfg.walletName : DreamSubscriptionCatalog.accountName;
 
     await _pool.execute(
       Sql.named('''
-        INSERT INTO payment_orders (id, user_id, plan_code, amount_vnd, payment_method, qr_payload, status, expires_at)
-        VALUES (@id, @userId, @planCode, @amount, @method, @qrPayload, 'pending', NOW() + interval '15 minutes')
+        INSERT INTO payment_orders (
+          id, user_id, plan_code, amount_vnd, payment_method, qr_payload,
+          bank_name, account_number, account_name, transfer_content, status, expires_at
+        )
+        VALUES (
+          @id, @userId, @planCode, @amount, @method, @qrPayload,
+          @bankName, @accountNumber, @accountName, @transferContent, 'pending', NOW() + interval '15 minutes'
+        )
       '''),
       parameters: {
         'id': orderId,
@@ -501,50 +846,383 @@ class PostgresMusicRepository implements MusicRepository {
         'amount': plan.priceVnd,
         'method': paymentMethod,
         'qrPayload': qrPayload,
+        'bankName': bankName,
+        'accountNumber': accountNumber,
+        'accountName': accountName,
+        'transferContent': transferContent,
       },
     );
     return getPaymentOrder(userId, orderId);
   }
 
-  @override
-  Future<PaymentOrder?> getPaymentOrder(String userId, String orderId) async {
-    await _pool.execute(
-      Sql.named('''
-        UPDATE payment_orders
-        SET status = 'expired'
-        WHERE id = @id AND user_id = @userId AND status = 'pending' AND expires_at < NOW()
-      '''),
-      parameters: {'id': orderId, 'userId': userId},
-    );
-    final rows = await _pool.execute(
-      Sql.named('''
-        SELECT id, user_id, plan_code, amount_vnd, payment_method, qr_payload, status, expires_at, paid_at
-        FROM payment_orders
-        WHERE id = @id AND user_id = @userId
-        LIMIT 1
-      '''),
-      parameters: {'id': orderId, 'userId': userId},
-    );
-    if (rows.isEmpty) return null;
-    final m = rows.first.toColumnMap();
+  PaymentOrder _mapPaymentOrder(Map<String, dynamic> m) {
     final id = m['id'] as String;
     final planCode = m['plan_code'] as String;
+    final paymentMethod = m['payment_method'] as String;
+    final bankName = (m['bank_name'] as String? ?? '').trim();
+    final accountNumber = (m['account_number'] as String? ?? '').trim();
+    final accountName = (m['account_name'] as String? ?? '').trim();
+    final transferContent = (m['transfer_content'] as String? ?? '').trim();
+    final isMomo = paymentMethod == 'momo_qr' || paymentMethod == 'momo';
     return PaymentOrder(
       id: id,
       userId: m['user_id'] as String,
       planCode: planCode,
       planName: DreamSubscriptionCatalog.planNameFor(planCode),
       amountVnd: (m['amount_vnd'] as num).toInt(),
-      paymentMethod: m['payment_method'] as String,
+      paymentMethod: paymentMethod,
       qrPayload: m['qr_payload'] as String,
-      bankName: DreamSubscriptionCatalog.bankName,
-      accountNumber: DreamSubscriptionCatalog.accountNumber,
-      accountName: DreamSubscriptionCatalog.accountName,
-      transferContent: DreamSubscriptionCatalog.buildTransferContent(id),
+      bankName: bankName.isNotEmpty
+          ? bankName
+          : (isMomo ? 'Ví MoMo' : DreamSubscriptionCatalog.bankName),
+      accountNumber: accountNumber.isNotEmpty
+          ? accountNumber
+          : DreamSubscriptionCatalog.accountNumber,
+      accountName: accountName.isNotEmpty
+          ? accountName
+          : DreamSubscriptionCatalog.accountName,
+      transferContent: transferContent.isNotEmpty
+          ? transferContent
+          : DreamSubscriptionCatalog.buildTransferContent(id),
       status: m['status'] as String,
       expiresAt: (m['expires_at'] as DateTime).toUtc().toIso8601String(),
       paidAt: (m['paid_at'] as DateTime?)?.toUtc().toIso8601String(),
+      proofReference: m['proof_reference'] as String? ?? '',
+      proofNote: m['proof_note'] as String? ?? '',
+      proofImagePath: m['proof_image_path'] as String? ?? '',
+      reviewedBy: m['reviewed_by'] as String? ?? '',
+      reviewedAt: (m['reviewed_at'] as DateTime?)?.toUtc().toIso8601String(),
+      reviewNote: m['review_note'] as String? ?? '',
+      userEmail: m['user_email'] as String? ?? '',
+      userDisplayName: m['user_display_name'] as String? ?? '',
     );
+  }
+
+  @override
+  Future<PaymentOrder?> getPaymentOrder(String userId, String orderId) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null || order.userId != userId) return null;
+    return order;
+  }
+
+  @override
+  Future<PaymentOrder?> getPaymentOrderById(String orderId) async {
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'expired'
+        WHERE id = @id AND status = 'pending' AND expires_at < NOW()
+      '''),
+      parameters: {'id': orderId},
+    );
+    final rows = await _pool.execute(
+      Sql.named('''
+        SELECT o.id, o.user_id, o.plan_code, o.amount_vnd, o.payment_method, o.qr_payload,
+               o.bank_name, o.account_number, o.account_name, o.transfer_content,
+               o.status, o.expires_at, o.paid_at,
+               o.proof_reference, o.proof_note, o.proof_image_path,
+               o.reviewed_by, o.reviewed_at, o.review_note,
+               u.email AS user_email, u.display_name AS user_display_name
+        FROM payment_orders o
+        LEFT JOIN users u ON u.id = o.user_id
+        WHERE o.id = @id
+        LIMIT 1
+      '''),
+      parameters: {'id': orderId},
+    );
+    if (rows.isEmpty) return null;
+    return _mapPaymentOrder(rows.first.toColumnMap());
+  }
+
+  @override
+  Future<List<PaymentOrder>> listUserPaymentOrders(String userId) async {
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'expired'
+        WHERE user_id = @userId AND status = 'pending' AND expires_at < NOW()
+      '''),
+      parameters: {'userId': userId},
+    );
+    final rows = await _pool.execute(
+      Sql.named('''
+        SELECT o.id, o.user_id, o.plan_code, o.amount_vnd, o.payment_method, o.qr_payload,
+               o.bank_name, o.account_number, o.account_name, o.transfer_content,
+               o.status, o.expires_at, o.paid_at,
+               o.proof_reference, o.proof_note, o.proof_image_path,
+               o.reviewed_by, o.reviewed_at, o.review_note,
+               u.email AS user_email, u.display_name AS user_display_name
+        FROM payment_orders o
+        LEFT JOIN users u ON u.id = o.user_id
+        WHERE o.user_id = @userId
+        ORDER BY o.created_at DESC
+        LIMIT 50
+      '''),
+      parameters: {'userId': userId},
+    );
+    return rows.map((r) => _mapPaymentOrder(r.toColumnMap())).toList();
+  }
+
+  @override
+  Future<List<PaymentOrder>> listAdminPaymentOrders({String? status}) async {
+    await _pool.execute(
+      "UPDATE payment_orders SET status = 'expired' WHERE status = 'pending' AND expires_at < NOW()",
+    );
+    final hasStatus = status != null && status.isNotEmpty && status != 'all';
+    final rows = await _pool.execute(
+      Sql.named('''
+        SELECT o.id, o.user_id, o.plan_code, o.amount_vnd, o.payment_method, o.qr_payload,
+               o.bank_name, o.account_number, o.account_name, o.transfer_content,
+               o.status, o.expires_at, o.paid_at,
+               o.proof_reference, o.proof_note, o.proof_image_path,
+               o.reviewed_by, o.reviewed_at, o.review_note,
+               u.email AS user_email, u.display_name AS user_display_name
+        FROM payment_orders o
+        LEFT JOIN users u ON u.id = o.user_id
+        ${hasStatus ? 'WHERE o.status = @status' : ''}
+        ORDER BY o.created_at DESC
+        LIMIT 100
+      '''),
+      parameters: hasStatus ? {'status': status} : const {},
+    );
+    return rows.map((r) => _mapPaymentOrder(r.toColumnMap())).toList();
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> submitPaymentOrderProof({
+    required String userId,
+    required String orderId,
+    required String reference,
+    String note = '',
+    String? proofImagePath,
+  }) async {
+    final order = await getPaymentOrder(userId, orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status != 'pending' && order.status != 'awaiting_review') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'awaiting_review',
+            proof_reference = @ref,
+            proof_note = @note,
+            proof_image_path = COALESCE(@img, proof_image_path)
+        WHERE id = @id AND user_id = @userId
+      '''),
+      parameters: {
+        'id': orderId,
+        'userId': userId,
+        'ref': reference.trim(),
+        'note': note.trim(),
+        'img': proofImagePath,
+      },
+    );
+    return PaymentOrderMutationResult(
+      status: MutationStatus.ok,
+      order: await getPaymentOrder(userId, orderId),
+    );
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> approvePaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  }) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status == 'cancelled') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'paid',
+            paid_at = COALESCE(paid_at, NOW()),
+            reviewed_by = @reviewer,
+            reviewed_at = NOW(),
+            review_note = @note
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': orderId,
+        'reviewer': reviewerId,
+        'note': note.trim(),
+      },
+    );
+    final user = await upgradeToPlus(order.userId, planCode: order.planCode);
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO notifications (id, user_id, title, body, is_unread)
+        VALUES (@id, @userId, 'Dream.plus đã được kích hoạt!', @body, TRUE)
+      '''),
+      parameters: {
+        'id': 'ntf_pay_${DateTime.now().microsecondsSinceEpoch}',
+        'userId': order.userId,
+        'body': 'Đơn thanh toán ${order.transferContent} đã được duyệt. Chúc bạn nghe nhạc vui vẻ.',
+      },
+    );
+    return PaymentOrderMutationResult(
+      status: MutationStatus.ok,
+      order: await getPaymentOrderById(orderId),
+      user: user,
+    );
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> rejectPaymentOrderByAdmin({
+    required String orderId,
+    required String reviewerId,
+    String note = '',
+  }) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.status == 'paid') {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    final reason = note.trim().isEmpty ? 'Chưa xác minh được giao dịch MoMo.' : note.trim();
+    await _pool.execute(
+      Sql.named('''
+        UPDATE payment_orders
+        SET status = 'rejected',
+            reviewed_by = @reviewer,
+            reviewed_at = NOW(),
+            review_note = @note
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': orderId,
+        'reviewer': reviewerId,
+        'note': reason,
+      },
+    );
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO notifications (id, user_id, title, body, is_unread)
+        VALUES (@id, @userId, 'Đơn nâng cấp chưa được duyệt', @body, TRUE)
+      '''),
+      parameters: {
+        'id': 'ntf_rej_${DateTime.now().microsecondsSinceEpoch}',
+        'userId': order.userId,
+        'body': 'Đơn ${order.transferContent} bị từ chối: $reason',
+      },
+    );
+    return PaymentOrderMutationResult(
+      status: MutationStatus.ok,
+      order: await getPaymentOrderById(orderId),
+    );
+  }
+
+  @override
+  Future<PaymentOrderMutationResult> confirmPaymentOrderByWebhook({
+    required String orderId,
+    required int amountVnd,
+    required String transId,
+  }) async {
+    final order = await getPaymentOrderById(orderId);
+    if (order == null) {
+      return const PaymentOrderMutationResult(status: MutationStatus.notFound);
+    }
+    if (order.amountVnd != amountVnd) {
+      return PaymentOrderMutationResult(status: MutationStatus.conflict, order: order);
+    }
+    if (order.status != 'paid') {
+      await _pool.execute(
+        Sql.named('''
+          UPDATE payment_orders
+          SET status = 'paid',
+              paid_at = NOW(),
+              proof_reference = @transId,
+              reviewed_by = 'momo_ipn',
+              reviewed_at = NOW(),
+              review_note = 'Xác nhận tự động qua MoMo IPN'
+          WHERE id = @id
+        '''),
+        parameters: {'id': orderId, 'transId': transId},
+      );
+      await _pool.execute(
+        Sql.named('''
+          INSERT INTO notifications (id, user_id, title, body, is_unread)
+          VALUES (@id, @userId, 'Thanh toán MoMo thành công!', @body, TRUE)
+        '''),
+        parameters: {
+          'id': 'ntf_ipn_${DateTime.now().microsecondsSinceEpoch}',
+          'userId': order.userId,
+          'body': 'Gói ${order.planName} đã được kích hoạt tự động.',
+        },
+      );
+    }
+    final user = await upgradeToPlus(order.userId, planCode: order.planCode);
+    return PaymentOrderMutationResult(
+      status: MutationStatus.ok,
+      order: await getPaymentOrderById(orderId),
+      user: user,
+    );
+  }
+
+  @override
+  Future<MomoPaymentConfig> getMomoPaymentConfig() async {
+    final rows = await _pool.execute(
+      "SELECT mode, wallet_name, wallet_phone, instructions, has_custom_qr_image, updated_at FROM momo_payment_config WHERE id = 'default' LIMIT 1",
+    );
+    if (rows.isEmpty) {
+      return const MomoPaymentConfig();
+    }
+    final m = rows.first.toColumnMap();
+    return MomoPaymentConfig(
+      mode: m['mode'] as String? ?? 'personal_qr',
+      walletName: m['wallet_name'] as String? ?? 'DREAM MUSIC',
+      walletPhone: m['wallet_phone'] as String? ?? '0900000000',
+      instructions: m['instructions'] as String? ?? '',
+      hasCustomQrImage: m['has_custom_qr_image'] as bool? ?? false,
+      updatedAt: (m['updated_at'] as DateTime?)?.toUtc().toIso8601String() ?? '',
+    );
+  }
+
+  @override
+  Future<MomoPaymentConfig> updateMomoPaymentConfig({
+    String? mode,
+    String? walletName,
+    String? walletPhone,
+    String? instructions,
+    bool? hasCustomQrImage,
+  }) async {
+    final current = await getMomoPaymentConfig();
+    final next = current.copyWith(
+      mode: mode,
+      walletName: walletName,
+      walletPhone: walletPhone,
+      instructions: instructions,
+      hasCustomQrImage: hasCustomQrImage,
+    );
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO momo_payment_config (id, mode, wallet_name, wallet_phone, instructions, has_custom_qr_image, updated_at)
+        VALUES ('default', @mode, @name, @phone, @instructions, @hasQr, NOW())
+        ON CONFLICT (id) DO UPDATE SET
+          mode = EXCLUDED.mode,
+          wallet_name = EXCLUDED.wallet_name,
+          wallet_phone = EXCLUDED.wallet_phone,
+          instructions = EXCLUDED.instructions,
+          has_custom_qr_image = EXCLUDED.has_custom_qr_image,
+          updated_at = NOW()
+      '''),
+      parameters: {
+        'mode': next.mode,
+        'name': next.walletName,
+        'phone': next.walletPhone,
+        'instructions': next.instructions,
+        'hasQr': next.hasCustomQrImage,
+      },
+    );
+    return getMomoPaymentConfig();
   }
 
   @override
@@ -603,9 +1281,72 @@ class PostgresMusicRepository implements MusicRepository {
     required String userId,
     required String moodSlug,
   }) async {
-    final moodRows = await _pool.execute(
-      "SELECT id, slug, name FROM moods_genres WHERE kind = 'mood' ORDER BY sort_order ASC",
-    );
+    final nowUtc = DateTime.now().toUtc();
+    final cacheKey = '$userId|$moodSlug';
+    final cached = _discoverCache[cacheKey];
+    if (cached != null && nowUtc.isBefore(cached.expiresAt)) {
+      return cached.payload;
+    }
+
+    if (userId.isEmpty) {
+      final results = await Future.wait<dynamic>([
+        _pool.execute(
+          "SELECT id, slug, name FROM moods_genres WHERE kind = 'mood' ORDER BY sort_order ASC",
+        ),
+        getTasteMatches(userId: userId, moodSlug: moodSlug),
+      ]);
+      final moodRows = results[0] as Result;
+      final tasteMatches = results[1] as List<PlaylistItem>;
+      final moods = moodRows.map((r) {
+        final m = r.toColumnMap();
+        final slug = m['slug'] as String;
+        return MoodChip(
+          id: m['id'] as String,
+          slug: slug,
+          label: m['name'] as String,
+          active: slug == moodSlug,
+        );
+      }).toList();
+      final payload = DiscoverPayload(
+        moods: moods,
+        heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
+        tasteMatches: tasteMatches,
+        featuredTracks: const <TrackItem>[],
+      );
+      _putDiscoverCache(cacheKey, payload, nowUtc);
+      return payload;
+    }
+
+    // Run all 5 read queries in parallel and query `tracks` only ONCE.
+    final results = await Future.wait<dynamic>([
+      _pool.execute(
+        "SELECT id, slug, name FROM moods_genres WHERE kind = 'mood' ORDER BY sort_order ASC",
+      ),
+      getTasteMatches(userId: userId, moodSlug: moodSlug),
+      _queryTracks(viewerUserId: userId),
+      _pool.execute(
+        Sql.named('''
+          SELECT track_id, MAX(played_at) AS last_played
+          FROM listening_history
+          WHERE user_id = @userId
+          GROUP BY track_id
+          ORDER BY last_played DESC
+          LIMIT 12
+        '''),
+        parameters: {'userId': userId},
+      ),
+      _pool.execute(
+        Sql.named('SELECT track_id, download_count FROM user_downloads WHERE user_id = @userId'),
+        parameters: {'userId': userId},
+      ),
+    ]);
+
+    final moodRows = results[0] as Result;
+    final tasteMatches = results[1] as List<PlaylistItem>;
+    final allVisibleTracks = results[2] as List<TrackItem>;
+    final recentRows = results[3] as Result;
+    final dlRows = results[4] as Result;
+
     final moods = moodRows.map((r) {
       final m = r.toColumnMap();
       final slug = m['slug'] as String;
@@ -617,47 +1358,13 @@ class PostgresMusicRepository implements MusicRepository {
       );
     }).toList();
 
-    final tasteMatches = await getTasteMatches(userId: userId, moodSlug: moodSlug);
-    final tracks = userId.isEmpty
-        ? const <TrackItem>[]
-        : await _queryTracks(
-            viewerUserId: userId,
-            onlyOwnedBy: userId,
-            moodFilter: moodSlug,
-          );
+    bool matchesMood(TrackItem t) => moodSlug == 'for_you' || t.moodTags.contains(moodSlug);
 
-    if (userId.isEmpty) {
-      return DiscoverPayload(
-        moods: moods,
-        heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
-        tasteMatches: tasteMatches,
-        featuredTracks: tracks,
-      );
-    }
-
-    final visibleTracks = await _queryTracks(
-      viewerUserId: userId,
-      moodFilter: moodSlug,
-    );
-    final visibleById = {for (final t in visibleTracks) t.id: t};
+    final allVisibleById = {for (final t in allVisibleTracks) t.id: t};
+    final visibleMoodTracks = allVisibleTracks.where(matchesMood).toList();
+    final tracks = visibleMoodTracks.where((t) => t.ownerUserId == userId).toList();
 
     // 1. Recently played for this user
-    final recentRows = await _pool.execute(
-      Sql.named('''
-        SELECT track_id, MAX(played_at) AS last_played
-        FROM listening_history
-        WHERE user_id = @userId
-        GROUP BY track_id
-        ORDER BY last_played DESC
-        LIMIT 12
-      '''),
-      parameters: {'userId': userId},
-    );
-    final allVisibleById = visibleById.isNotEmpty && moodSlug == 'for_you'
-        ? visibleById
-        : {
-            for (final t in await _queryTracks(viewerUserId: userId)) t.id: t,
-          };
     final recentlyPlayed = <TrackItem>[];
     for (final r in recentRows) {
       final tid = r.toColumnMap()['track_id'] as String;
@@ -665,11 +1372,7 @@ class PostgresMusicRepository implements MusicRepository {
       if (item != null) recentlyPlayed.add(item);
     }
 
-    // 2. Per-user download counts + preference signals for recommendations
-    final dlRows = await _pool.execute(
-      Sql.named('SELECT track_id, download_count FROM user_downloads WHERE user_id = @userId'),
-      parameters: {'userId': userId},
-    );
+    // 2. Per-user download counts + preference signals for Scoring v2
     final userDownloadCounts = <String, int>{};
     for (final r in dlRows) {
       final m = r.toColumnMap();
@@ -679,7 +1382,7 @@ class PostgresMusicRepository implements MusicRepository {
 
     final genreWeights = <String, int>{};
     final artistWeights = <String, int>{};
-    for (final t in allVisibleById.values) {
+    for (final t in allVisibleTracks) {
       if (t.isLiked) {
         genreWeights[t.genreSlug] = (genreWeights[t.genreSlug] ?? 0) + 5;
         artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 4;
@@ -694,19 +1397,29 @@ class PostgresMusicRepository implements MusicRepository {
       artistWeights[t.artistName] = (artistWeights[t.artistName] ?? 0) + 2;
     }
 
-    final recommendedTracks = [...visibleTracks]
+    final sortedRecommended = [...visibleMoodTracks]
       ..sort((a, b) {
+        int freshness(TrackItem t) {
+          final dt = DateTime.tryParse(t.createdAt);
+          if (dt == null) return 0;
+          final ageDays = nowUtc.difference(dt.toUtc()).inDays;
+          return ageDays <= 7 ? 4 : (ageDays <= 30 ? 2 : 0);
+        }
+
         int score(TrackItem t) =>
             (genreWeights[t.genreSlug] ?? 0) +
             (artistWeights[t.artistName] ?? 0) +
             (t.isLiked ? 3 : 0) +
             (t.isDownloaded ? 2 : 0) +
             t.downloadCount +
-            t.playCount;
+            t.playCount +
+            freshness(t) -
+            (t.skipCount * 3);
         return score(b).compareTo(score(a));
       });
+    final recommendedTracks = _diversifyByArtist(sortedRecommended);
 
-    final topDownloadedTracks = allVisibleById.values
+    final topDownloadedTracks = allVisibleTracks
         .where((t) => (userDownloadCounts[t.id] ?? 0) > 0 || t.downloadCount > 0)
         .toList()
       ..sort((a, b) {
@@ -715,7 +1428,13 @@ class PostgresMusicRepository implements MusicRepository {
         return bScore.compareTo(aScore);
       });
 
-    return DiscoverPayload(
+    final trendingPublicTracks = allVisibleTracks
+        .where((t) => t.visibility == 'public')
+        .toList()
+      ..sort((a, b) => (b.playCount + b.downloadCount * 2 - b.skipCount)
+          .compareTo(a.playCount + a.downloadCount * 2 - a.skipCount));
+
+    final payload = DiscoverPayload(
       moods: moods,
       heroMix: tasteMatches.isNotEmpty ? tasteMatches.first : null,
       tasteMatches: tasteMatches,
@@ -723,6 +1442,19 @@ class PostgresMusicRepository implements MusicRepository {
       recentlyPlayed: recentlyPlayed,
       recommendedTracks: recommendedTracks.take(12).toList(),
       topDownloadedTracks: topDownloadedTracks.take(12).toList(),
+      trendingPublicTracks: trendingPublicTracks.take(12).toList(),
+    );
+    _putDiscoverCache(cacheKey, payload, nowUtc);
+    return payload;
+  }
+
+  void _putDiscoverCache(String key, DiscoverPayload payload, DateTime nowUtc) {
+    if (_discoverCache.length >= _maxDiscoverCacheEntries) {
+      _discoverCache.remove(_discoverCache.keys.first);
+    }
+    _discoverCache[key] = _DiscoverCacheEntry(
+      payload: payload,
+      expiresAt: nowUtc.add(_discoverCacheTtl),
     );
   }
 
@@ -1033,19 +1765,24 @@ class PostgresMusicRepository implements MusicRepository {
     required String visibility,
     required String genreSlug,
     required List<String> moodTags,
+    String? coverUrl,
+    List<LyricLine> lyrics = const [],
   }) async {
-    final coverUrl = 'https://picsum.photos/seed/$trackId/400/400';
+    final effectiveCover = (coverUrl != null && coverUrl.trim().isNotEmpty)
+        ? coverUrl.trim()
+        : 'https://picsum.photos/seed/$trackId/400/400';
+    final lyricsJson = jsonEncode(lyrics.map((l) => l.toJson()).toList());
     await _pool.execute(
       Sql.named('''
         INSERT INTO tracks (
           id, owner_user_id, title, artist_name, album_title, duration_ms,
           audio_path, original_filename, mime_type, file_size_bytes, visibility,
-          cover_url, mood_tags, genre_slug
+          cover_url, lyrics_synced, mood_tags, genre_slug
         )
         VALUES (
           @id, @ownerId, @title, @artistName, @albumTitle, @durationMs,
           @filePath, @origName, @mimeType, @sizeBytes, @visibility,
-          @coverUrl, @moodTags, @genreSlug
+          @coverUrl, @lyrics::jsonb, @moodTags, @genreSlug
         )
       '''),
       parameters: {
@@ -1060,10 +1797,15 @@ class PostgresMusicRepository implements MusicRepository {
         'mimeType': mimeType,
         'sizeBytes': fileSizeBytes,
         'visibility': visibility,
-        'coverUrl': coverUrl,
+        'coverUrl': effectiveCover,
+        'lyrics': lyricsJson,
         'moodTags': moodTags,
         'genreSlug': genreSlug,
       },
+    );
+    _invalidateDiscoverCache(
+      userId: ownerUserId,
+      clearAll: visibility == 'public',
     );
     return (await getTrack(ownerUserId, trackId))!;
   }
@@ -1077,6 +1819,8 @@ class PostgresMusicRepository implements MusicRepository {
     String? albumTitle,
     String? visibility,
     String? genreSlug,
+    String? coverUrl,
+    List<LyricLine>? lyrics,
   }) async {
     final existing = await _pool.execute(
       Sql.named('SELECT owner_user_id FROM tracks WHERE id = @id LIMIT 1'),
@@ -1086,6 +1830,9 @@ class PostgresMusicRepository implements MusicRepository {
     if (existing.first.toColumnMap()['owner_user_id'] != userId) {
       return const TrackMutationResult(status: MutationStatus.forbidden);
     }
+    final lyricsJson = lyrics != null
+        ? jsonEncode(lyrics.map((l) => l.toJson()).toList())
+        : null;
     await _pool.execute(
       Sql.named('''
         UPDATE tracks
@@ -1093,7 +1840,9 @@ class PostgresMusicRepository implements MusicRepository {
             artist_name = COALESCE(@artistName, artist_name),
             album_title = COALESCE(@albumTitle, album_title),
             visibility = COALESCE(@visibility, visibility),
-            genre_slug = COALESCE(@genreSlug, genre_slug)
+            genre_slug = COALESCE(@genreSlug, genre_slug),
+            cover_url = COALESCE(@coverUrl, cover_url),
+            lyrics_synced = COALESCE(@lyrics::jsonb, lyrics_synced)
         WHERE id = @id
       '''),
       parameters: {
@@ -1103,8 +1852,11 @@ class PostgresMusicRepository implements MusicRepository {
         'albumTitle': albumTitle?.trim(),
         'visibility': visibility,
         'genreSlug': genreSlug,
+        'coverUrl': coverUrl?.trim(),
+        'lyrics': lyricsJson,
       },
     );
+    _invalidateDiscoverCache(clearAll: true);
     return TrackMutationResult(
       status: MutationStatus.ok,
       track: await getTrack(userId, trackId),
@@ -1130,8 +1882,11 @@ class PostgresMusicRepository implements MusicRepository {
       Sql.named('DELETE FROM tracks WHERE id = @id AND owner_user_id = @userId'),
       parameters: {'id': trackId, 'userId': userId},
     );
+    _invalidateDiscoverCache(clearAll: true);
     return TrackMutationResult(status: MutationStatus.ok, track: existing);
   }
+
+  final Map<String, List<LyricLine>> _externalLyricsCache = {};
 
   @override
   Future<List<LyricLine>> getTrackLyrics(String trackId) async {
@@ -1139,8 +1894,65 @@ class PostgresMusicRepository implements MusicRepository {
       Sql.named('SELECT lyrics_synced FROM tracks WHERE id = @id LIMIT 1'),
       parameters: {'id': trackId},
     );
-    if (rows.isEmpty) return const [];
-    return _parseLyrics(rows.first.toColumnMap()['lyrics_synced']);
+    if (rows.isNotEmpty) {
+      final parsed = _parseLyrics(rows.first.toColumnMap()['lyrics_synced']);
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return _externalLyricsCache[trackId] ?? const [];
+  }
+
+  @override
+  Future<void> saveCachedTrackLyrics(String trackId, List<LyricLine> lyrics) async {
+    if (lyrics.isEmpty) {
+      _externalLyricsCache.remove(trackId);
+    } else {
+      _externalLyricsCache[trackId] = List<LyricLine>.from(lyrics);
+    }
+    final encoded = jsonEncode(lyrics.map((e) => e.toJson()).toList());
+    await _pool.execute(
+      Sql.named('UPDATE tracks SET lyrics_synced = @lyrics::jsonb WHERE id = @id'),
+      parameters: {'id': trackId, 'lyrics': encoded},
+    );
+  }
+
+  @override
+  Future<List<TrackItem>> getRadioTracks({
+    required String userId,
+    required String seedTrackId,
+    int limit = 15,
+  }) async {
+    final seed = await getTrack(userId, seedTrackId);
+    final visible = await _queryTracks(viewerUserId: userId);
+    if (visible.isEmpty) return const [];
+    visible.sort((a, b) {
+      int score(TrackItem t) {
+        if (t.id == seedTrackId) return 1000;
+        var s = t.playCount + t.downloadCount;
+        if (seed != null) {
+          if (t.genreSlug == seed.genreSlug) s += 20;
+          if (t.artistName == seed.artistName) s += 15;
+        }
+        return s;
+      }
+      return score(b).compareTo(score(a));
+    });
+    return visible.take(limit).toList();
+  }
+
+  @override
+  Future<void> reportTrack({
+    required String userId,
+    required String trackId,
+    required String reason,
+  }) async {
+    final id = 'rep_${DateTime.now().microsecondsSinceEpoch}';
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO track_reports (id, track_id, user_id, reason)
+        VALUES (@id, @trackId, @userId, @reason)
+      '''),
+      parameters: {'id': id, 'trackId': trackId, 'userId': userId, 'reason': reason},
+    );
   }
 
   @override
@@ -1149,9 +1961,18 @@ class PostgresMusicRepository implements MusicRepository {
     required String trackId,
     required int playedMs,
     required String source,
+    bool skipped = false,
   }) async {
     final track = await getTrack(userId, trackId);
     if (track == null) return;
+    if (skipped) {
+      await _pool.execute(
+        Sql.named('UPDATE tracks SET skip_count = skip_count + 1 WHERE id = @trackId'),
+        parameters: {'trackId': trackId},
+      );
+      _invalidateDiscoverCache(userId: userId, clearAll: track.visibility == 'public');
+      return;
+    }
     await _pool.execute(
       Sql.named('''
         INSERT INTO listening_history (user_id, track_id, played_ms, source)
@@ -1170,6 +1991,7 @@ class PostgresMusicRepository implements MusicRepository {
         parameters: {'trackId': trackId},
       );
     }
+    _invalidateDiscoverCache(userId: userId);
   }
 
   @override
@@ -1440,6 +2262,7 @@ class PostgresMusicRepository implements MusicRepository {
         parameters: {'userId': userId, 'trackId': trackId},
       );
     }
+    _invalidateDiscoverCache(userId: userId);
     return true;
   }
 
@@ -1477,6 +2300,7 @@ class PostgresMusicRepository implements MusicRepository {
         parameters: {'userId': userId, 'trackId': trackId},
       );
     }
+    _invalidateDiscoverCache(userId: userId, clearAll: track.visibility == 'public');
     return true;
   }
 
@@ -1657,6 +2481,78 @@ class PostgresMusicRepository implements MusicRepository {
   }
 
   @override
+  Future<PlaylistMutationResult> reorderPlaylistTracks({
+    required String userId,
+    required String playlistId,
+    required List<String> trackIds,
+  }) async {
+    final existing = await _pool.execute(
+      Sql.named('SELECT owner_id, is_editorial FROM playlists WHERE id = @id LIMIT 1'),
+      parameters: {'id': playlistId},
+    );
+    if (existing.isEmpty) {
+      return const PlaylistMutationResult(status: MutationStatus.notFound);
+    }
+    final m = existing.first.toColumnMap();
+    if (m['owner_id'] != userId || (m['is_editorial'] as bool? ?? false)) {
+      return const PlaylistMutationResult(status: MutationStatus.forbidden);
+    }
+
+    final currentRows = await _pool.execute(
+      Sql.named('''
+        SELECT track_id
+        FROM playlist_tracks
+        WHERE playlist_id = @playlistId
+        ORDER BY position ASC, added_at ASC
+      '''),
+      parameters: {'playlistId': playlistId},
+    );
+    final currentIds = currentRows
+        .map((r) => r.toColumnMap()['track_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toList();
+    final existingSet = currentIds.toSet();
+    final ordered = <String>[];
+    final seen = <String>{};
+    for (final id in trackIds) {
+      if (existingSet.contains(id) && seen.add(id)) {
+        ordered.add(id);
+      }
+    }
+    for (final id in currentIds) {
+      if (seen.add(id)) {
+        ordered.add(id);
+      }
+    }
+
+    await _pool.runTx((tx) async {
+      for (var i = 0; i < ordered.length; i++) {
+        await tx.execute(
+          Sql.named('''
+            UPDATE playlist_tracks
+            SET position = @pos
+            WHERE playlist_id = @playlistId AND track_id = @trackId
+          '''),
+          parameters: {
+            'pos': i + 1,
+            'playlistId': playlistId,
+            'trackId': ordered[i],
+          },
+        );
+      }
+      await tx.execute(
+        Sql.named('UPDATE playlists SET updated_at = NOW() WHERE id = @playlistId'),
+        parameters: {'playlistId': playlistId},
+      );
+    });
+
+    return PlaylistMutationResult(
+      status: MutationStatus.ok,
+      playlist: await getPlaylist(userId, playlistId),
+    );
+  }
+
+  @override
   Future<PlaylistMutationResult> downloadPlaylist({
     required String userId,
     required String playlistId,
@@ -1721,7 +2617,7 @@ class PostgresMusicRepository implements MusicRepository {
         SELECT t.id, COALESCE(t.owner_user_id, '') AS owner_user_id,
                t.title, t.duration_ms, t.audio_path, t.original_filename,
                t.mime_type, t.file_size_bytes, t.visibility, t.created_at,
-               t.cover_url, t.lyrics_synced, t.play_count, COALESCE(t.download_count, 0) AS download_count, t.mood_tags, t.genre_slug,
+               t.cover_url, t.lyrics_synced, t.play_count, COALESCE(t.download_count, 0) AS download_count, COALESCE(t.skip_count, 0) AS skip_count, t.mood_tags, t.genre_slug,
                COALESCE(t.album_id, '') AS album_id,
                COALESCE(a.id, 'art_user') AS artist_id,
                COALESCE(a.name, t.artist_name) AS artist_name,
@@ -1740,7 +2636,10 @@ class PostgresMusicRepository implements MusicRepository {
           AND (@albumId::text IS NULL OR t.album_id = @albumId)
           AND (@genreSlug::text IS NULL OR t.genre_slug = @genreSlug)
           AND (@moodFilter::text IS NULL OR @moodFilter = 'for_you' OR @moodFilter = ANY(t.mood_tags))
-          AND (@searchLike::text IS NULL OR t.title ILIKE @searchLike OR t.artist_name ILIKE @searchLike OR COALESCE(a.name, '') ILIKE @searchLike OR t.genre_slug ILIKE @searchLike)
+          AND (
+            @searchLike::text IS NULL
+            OR ${_hasUnaccentExt ? "dream_unaccent(LOWER(t.title || ' ' || t.artist_name || ' ' || t.album_title || ' ' || COALESCE(a.name, '') || ' ' || t.genre_slug)) LIKE dream_unaccent(LOWER(@searchLike))" : "t.title ILIKE @searchLike OR t.artist_name ILIKE @searchLike OR COALESCE(a.name, '') ILIKE @searchLike OR t.genre_slug ILIKE @searchLike"}
+          )
           AND (@onlyLiked::bool = FALSE OR (@uid <> '' AND EXISTS(SELECT 1 FROM user_liked_tracks l WHERE l.user_id = @uid AND l.track_id = t.id)))
           AND (@onlyDownloaded::bool = FALSE OR (@uid <> '' AND EXISTS(SELECT 1 FROM user_downloads d WHERE d.user_id = @uid AND d.track_id = t.id)))
         ORDER BY t.created_at DESC, t.play_count DESC
@@ -1783,6 +2682,7 @@ class PostgresMusicRepository implements MusicRepository {
         moodTags: (m['mood_tags'] as List?)?.cast<String>() ?? const ['for_you'],
         playCount: (m['play_count'] as num).toInt(),
         downloadCount: (m['download_count'] as num? ?? 0).toInt(),
+        skipCount: (m['skip_count'] as num? ?? 0).toInt(),
         isLiked: m['is_liked'] as bool? ?? false,
         isDownloaded: m['is_downloaded'] as bool? ?? false,
         lyrics: _parseLyrics(m['lyrics_synced']),
@@ -1819,6 +2719,8 @@ class PostgresMusicRepository implements MusicRepository {
       sleepTimerMinutes: (m['sleep_timer_minutes'] as num).toInt(),
       wifiOnlyDownload: m['wifi_only_download'] as bool? ?? true,
       normalizeVolume: m['normalize_volume'] as bool? ?? true,
+      role: m['role'] as String? ?? 'user',
+      emailVerified: m['email_verified'] as bool? ?? false,
     );
   }
 
@@ -2003,6 +2905,7 @@ class PostgresMusicRepository implements MusicRepository {
       hostDisplayName: m['host_display_name'] as String? ?? 'Host',
       isActive: m['is_active'] as bool? ?? true,
       isJoined: members.any((mem) => mem.userId == viewerUserId),
+      allowMemberControl: m['allow_member_control'] as bool? ?? false,
       isPlaying: currentTrack != null && (m['is_playing'] as bool? ?? false),
       positionMs: (m['position_ms'] as num? ?? 0).toInt(),
       updatedAt: updated is DateTime ? updated.toUtc().toIso8601String() : '',
@@ -2243,6 +3146,13 @@ class PostgresMusicRepository implements MusicRepository {
     if (!await _isRoomMember(roomId, userId)) {
       return const RoomMutationResult(status: MutationStatus.forbidden);
     }
+    if (!room.allowMemberControl && room.hostUserId != userId) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'HOST_ONLY_CONTROL',
+        errorMessage: 'Chỉ chủ phòng mới được điều khiển phát nhạc (trừ khi bật chế độ mọi người cùng điều khiển).',
+      );
+    }
     final queueIds = room.queue.map((t) => t.id).toList();
     if (trackId != null) {
       final track = await getTrack(userId, trackId);
@@ -2318,5 +3228,676 @@ class PostgresMusicRepository implements MusicRepository {
       status: MutationStatus.ok,
       room: await _loadListeningRoom(userId, roomId),
     );
+  }
+
+  @override
+  Future<RoomMutationResult> updateListeningRoom({
+    required String userId,
+    required String roomId,
+    String? name,
+    bool? allowMemberControl,
+    String? newHostUserId,
+  }) async {
+    final room = await _loadListeningRoom(userId, roomId);
+    if (room == null) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    if (room.hostUserId != userId) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'HOST_REQUIRED',
+        errorMessage: 'Chỉ chủ phòng mới được chỉnh sửa cài đặt phòng.',
+      );
+    }
+    if (newHostUserId != null && newHostUserId.trim().isNotEmpty) {
+      if (!await _isRoomMember(roomId, newHostUserId.trim())) {
+        return const RoomMutationResult(
+          status: MutationStatus.conflict,
+          errorCode: 'TARGET_NOT_MEMBER',
+          errorMessage: 'Người nhận quyền chủ phòng phải đang ở trong phòng.',
+        );
+      }
+    }
+    await _pool.execute(
+      Sql.named('''
+        UPDATE listening_rooms
+        SET name = COALESCE(@name, name),
+            allow_member_control = COALESCE(@allowMember, allow_member_control),
+            host_user_id = COALESCE(@newHost, host_user_id),
+            updated_at = NOW()
+        WHERE id = @roomId
+      '''),
+      parameters: {
+        'roomId': roomId,
+        'name': (name != null && name.trim().isNotEmpty) ? name.trim() : null,
+        'allowMember': allowMemberControl,
+        'newHost': (newHostUserId != null && newHostUserId.trim().isNotEmpty)
+            ? newHostUserId.trim()
+            : null,
+      },
+    );
+    return RoomMutationResult(
+      status: MutationStatus.ok,
+      room: await _loadListeningRoom(userId, roomId),
+    );
+  }
+
+  @override
+  Future<RoomMutationResult> deleteListeningRoom({
+    required String userId,
+    required String roomId,
+  }) async {
+    final room = await _loadListeningRoom(userId, roomId);
+    if (room == null) {
+      return const RoomMutationResult(
+        status: MutationStatus.notFound,
+        errorCode: 'ROOM_NOT_FOUND',
+        errorMessage: 'Không tìm thấy phòng nghe nhạc.',
+      );
+    }
+    if (room.hostUserId != userId) {
+      return const RoomMutationResult(
+        status: MutationStatus.forbidden,
+        errorCode: 'HOST_REQUIRED',
+        errorMessage: 'Chỉ chủ phòng mới được xóa/đóng phòng.',
+      );
+    }
+    await _pool.execute(
+      Sql.named('DELETE FROM listening_room_members WHERE room_id = @roomId'),
+      parameters: {'roomId': roomId},
+    );
+    await _pool.execute(
+      Sql.named(
+        'UPDATE listening_rooms SET is_active = FALSE, is_playing = FALSE, updated_at = NOW() WHERE id = @roomId',
+      ),
+      parameters: {'roomId': roomId},
+    );
+    return RoomMutationResult(status: MutationStatus.ok, room: room);
+  }
+
+  @override
+  Future<AdminDashboardStats> getAdminDashboardStats() async {
+    final results = await Future.wait<Result>([
+      _pool.execute('''
+        SELECT COUNT(*)::int AS total_uploaded,
+               COUNT(*) FILTER (WHERE visibility = 'public')::int AS public_uploaded,
+               COALESCE(SUM(file_size_bytes), 0)::bigint AS total_audio_bytes,
+               COALESCE(SUM(play_count), 0)::bigint AS total_plays,
+               COALESCE(SUM(download_count), 0)::bigint AS total_downloads
+        FROM tracks
+      '''),
+      _pool.execute('''
+        SELECT source_type, COUNT(*)::int AS cnt
+        FROM external_tracks_cache
+        GROUP BY source_type
+      '''),
+      _pool.execute('''
+        SELECT genre_slug, COUNT(*)::int AS cnt
+        FROM (
+          SELECT genre_slug FROM tracks
+          UNION ALL
+          SELECT genre_slug FROM external_tracks_cache
+        ) all_tracks
+        GROUP BY genre_slug
+      '''),
+      _pool.execute('''
+        SELECT COUNT(*)::int AS total_users,
+               COUNT(*) FILTER (WHERE plan_tier = 'plus')::int AS plus_users,
+               COUNT(*) FILTER (WHERE email_verified = TRUE)::int AS verified_users,
+               COUNT(*) FILTER (WHERE role = 'admin')::int AS admin_users
+        FROM users
+      '''),
+      _pool.execute('''
+        SELECT
+          (SELECT COUNT(*)::int FROM playlists) AS total_playlists,
+          (SELECT COUNT(*)::int FROM listening_rooms WHERE is_active = TRUE) AS active_rooms,
+          (SELECT COUNT(*)::int FROM payment_orders WHERE status IN ('pending', 'awaiting_review')) AS pending_orders,
+          (SELECT COUNT(*)::int FROM payment_orders WHERE status = 'paid') AS paid_orders,
+          (SELECT COALESCE(SUM(amount_vnd), 0)::bigint FROM payment_orders WHERE status = 'paid') AS total_revenue,
+          (SELECT COUNT(*)::int FROM track_reports) AS total_reports,
+          (SELECT COALESCE(SUM(file_size_bytes), 0)::bigint FROM user_wallpapers) AS wallpaper_bytes
+      '''),
+    ]);
+
+    final tRow = results[0].first.toColumnMap();
+    final uploadedCount = (tRow['total_uploaded'] as num? ?? 0).toInt();
+    final publicUploaded = (tRow['public_uploaded'] as num? ?? 0).toInt();
+    final privateUploaded = uploadedCount - publicUploaded;
+
+    final bySource = <String, int>{'upload': uploadedCount};
+    var externalCount = 0;
+    for (final r in results[1]) {
+      final m = r.toColumnMap();
+      final src = (m['source_type'] as String? ?? 'external').trim();
+      final cnt = (m['cnt'] as num? ?? 0).toInt();
+      bySource[src] = cnt;
+      externalCount += cnt;
+    }
+
+    final byGenre = <String, int>{};
+    for (final r in results[2]) {
+      final m = r.toColumnMap();
+      final g = (m['genre_slug'] as String? ?? 'other').trim();
+      byGenre[g.isEmpty ? 'other' : g] = (m['cnt'] as num? ?? 0).toInt();
+    }
+
+    final uRow = results[3].first.toColumnMap();
+    final sRow = results[4].first.toColumnMap();
+    final recentTracks = (await _queryTracks(viewerUserId: null)).take(6).toList();
+
+    return AdminDashboardStats(
+      totalTracks: uploadedCount + externalCount,
+      uploadedTracksCount: uploadedCount,
+      publicUploadedTracksCount: publicUploaded,
+      privateUploadedTracksCount: privateUploaded,
+      externalTracksCount: externalCount,
+      tracksBySource: bySource,
+      tracksByGenre: byGenre,
+      totalUsers: (uRow['total_users'] as num? ?? 0).toInt(),
+      plusUsers: (uRow['plus_users'] as num? ?? 0).toInt(),
+      verifiedUsers: (uRow['verified_users'] as num? ?? 0).toInt(),
+      adminUsers: (uRow['admin_users'] as num? ?? 0).toInt(),
+      totalPlaylists: (sRow['total_playlists'] as num? ?? 0).toInt(),
+      activeRoomsCount: (sRow['active_rooms'] as num? ?? 0).toInt(),
+      pendingPaymentOrdersCount: (sRow['pending_orders'] as num? ?? 0).toInt(),
+      paidOrdersCount: (sRow['paid_orders'] as num? ?? 0).toInt(),
+      totalRevenueVnd: (sRow['total_revenue'] as num? ?? 0).toInt(),
+      totalReportsCount: (sRow['total_reports'] as num? ?? 0).toInt(),
+      totalAudioBytes: (tRow['total_audio_bytes'] as num? ?? 0).toInt(),
+      totalWallpaperBytes: (sRow['wallpaper_bytes'] as num? ?? 0).toInt(),
+      totalPlays: (tRow['total_plays'] as num? ?? 0).toInt(),
+      totalDownloads: (tRow['total_downloads'] as num? ?? 0).toInt(),
+      recentUploadedTracks: recentTracks,
+    );
+  }
+
+  @override
+  Future<UserListeningInsights> getUserListeningInsights(
+    String userId, {
+    int days = 30,
+  }) async {
+    final cutoff = days > 0 ? DateTime.now().toUtc().subtract(Duration(days: days)) : null;
+
+    final results = await Future.wait<dynamic>([
+      _pool.execute(
+        Sql.named('''
+          SELECT lh.track_id,
+                 lh.played_ms,
+                 lh.played_at,
+                 COALESCE(a.name, t.artist_name) AS artist_name,
+                 t.genre_slug
+          FROM listening_history lh
+          JOIN tracks t ON t.id = lh.track_id
+          LEFT JOIN track_artists ta ON ta.track_id = t.id
+          LEFT JOIN artists a ON a.id = ta.artist_id
+          WHERE lh.user_id = @userId
+            AND (@cutoff::timestamptz IS NULL OR lh.played_at >= @cutoff::timestamptz)
+          ORDER BY lh.played_at DESC
+          LIMIT 500
+        '''),
+        parameters: {'userId': userId, 'cutoff': cutoff},
+      ),
+      _pool.execute(
+        Sql.named('SELECT COUNT(*) AS c FROM user_liked_tracks WHERE user_id = @userId'),
+        parameters: {'userId': userId},
+      ),
+      _pool.execute(
+        Sql.named('SELECT COUNT(*) AS c FROM user_downloads WHERE user_id = @userId'),
+        parameters: {'userId': userId},
+      ),
+      _queryTracks(viewerUserId: userId),
+    ]);
+
+    final rows = results[0] as Result;
+    final likedCount = ((results[1] as Result).first.toColumnMap()['c'] as num? ?? 0).toInt();
+    final downloadedCount = ((results[2] as Result).first.toColumnMap()['c'] as num? ?? 0).toInt();
+    final visibleById = {for (final t in results[3] as List<TrackItem>) t.id: t};
+
+    final trackCounts = <String, int>{};
+    final artistCounts = <String, int>{};
+    final genreCounts = <String, int>{};
+    final hourCounts = <int, int>{};
+    var totalMs = 0;
+
+    for (final r in rows) {
+      final m = r.toColumnMap();
+      final tid = m['track_id'] as String;
+      final artist = (m['artist_name'] as String? ?? 'Nghệ sĩ').trim();
+      final genre = (m['genre_slug'] as String? ?? 'indie-viet').trim();
+      final playedMs = (m['played_ms'] as num? ?? 0).toInt();
+      final playedAt = m['played_at'];
+
+      trackCounts[tid] = (trackCounts[tid] ?? 0) + 1;
+      artistCounts[artist] = (artistCounts[artist] ?? 0) + 1;
+      genreCounts[genre] = (genreCounts[genre] ?? 0) + 1;
+      totalMs += playedMs > 0 ? playedMs : 30000;
+      if (playedAt is DateTime) {
+        final h = playedAt.toLocal().hour;
+        hourCounts[h] = (hourCounts[h] ?? 0) + 1;
+      }
+    }
+
+    final sortedArtists = artistCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedGenres = genreCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedHours = hourCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedTrackIds = trackCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final topTracks = <TrackItem>[];
+    for (final kv in sortedTrackIds.take(5)) {
+      final item = visibleById[kv.key];
+      if (item != null) topTracks.add(item);
+    }
+
+    final peakHour = sortedHours.isNotEmpty ? sortedHours.first.key : 21;
+    final totalMinutes = totalMs > 0 ? (totalMs / 60000).ceil() : 0;
+
+    return UserListeningInsights(
+      periodDays: days,
+      totalPlays: rows.length,
+      totalMinutes: totalMinutes,
+      uniqueTracksCount: trackCounts.length,
+      topGenre: sortedGenres.isNotEmpty ? sortedGenres.first.key : 'indie-viet',
+      peakHour: peakHour,
+      peakHourLabel: UserListeningInsights.formatPeakHourLabel(peakHour),
+      likedCount: likedCount,
+      downloadedCount: downloadedCount,
+      topArtists: sortedArtists
+          .take(5)
+          .map((e) => TopArtistStat(artistName: e.key, playCount: e.value))
+          .toList(),
+      topTracks: topTracks,
+    );
+  }
+
+  UserWallpaperItem _mapWallpaperRow(Map<String, dynamic> m) {
+    final createdAt = m['created_at'];
+    return UserWallpaperItem(
+      id: m['id'] as String,
+      userId: m['user_id'] as String,
+      name: m['name'] as String? ?? 'Hình nền',
+      mediaType: m['media_type'] as String? ?? 'image',
+      mimeType: m['mime_type'] as String? ?? 'image/jpeg',
+      filePath: m['file_path'] as String? ?? '',
+      fileSizeBytes: (m['file_size_bytes'] as num? ?? 0).toInt(),
+      createdAt: createdAt is DateTime
+          ? createdAt.toUtc().toIso8601String()
+          : (createdAt?.toString() ?? DateTime.now().toUtc().toIso8601String()),
+    );
+  }
+
+  UserWallpaperSettings _mapWallpaperSettingsRow(Map<String, dynamic> m) {
+    return UserWallpaperSettings(
+      activeWallpaperId: m['active_wallpaper_id'] as String? ?? 'none',
+      tone: m['tone'] as String? ?? 'obsidian',
+      fitMode: m['fit_mode'] as String? ?? 'cover',
+      motionEnabled: m['motion_enabled'] as bool? ?? true,
+      dimOpacity: (m['dim_opacity'] as num? ?? 0.14).toDouble().clamp(0.0, 0.75),
+      blurSigma: (m['blur_sigma'] as num? ?? 0.0).toDouble().clamp(0.0, 16.0),
+      glassOpacity: (m['glass_opacity'] as num? ?? 0.42).toDouble().clamp(0.10, 0.85),
+    );
+  }
+
+  @override
+  Future<UserWallpapersPayload> getUserWallpapers(String userId) async {
+    final results = await Future.wait([
+      _pool.execute(
+        Sql.named('''
+          SELECT id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+          FROM user_wallpapers
+          WHERE user_id = @userId
+          ORDER BY created_at DESC
+        '''),
+        parameters: {'userId': userId},
+      ),
+      _pool.execute(
+        Sql.named('''
+          SELECT active_wallpaper_id, tone, fit_mode, motion_enabled, dim_opacity, blur_sigma, glass_opacity
+          FROM user_wallpaper_settings
+          WHERE user_id = @userId
+          LIMIT 1
+        '''),
+        parameters: {'userId': userId},
+      ),
+    ]);
+    final items = (results[0]).map((r) => _mapWallpaperRow(r.toColumnMap())).toList();
+    final settingsRes = results[1];
+    final settings = settingsRes.isEmpty
+        ? const UserWallpaperSettings()
+        : _mapWallpaperSettingsRow(settingsRes.first.toColumnMap());
+    return UserWallpapersPayload(settings: settings, items: items);
+  }
+
+  @override
+  Future<UserWallpaperItem?> getWallpaperById(String wallpaperId) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        SELECT id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+        FROM user_wallpapers
+        WHERE id = @id
+        LIMIT 1
+      '''),
+      parameters: {'id': wallpaperId},
+    );
+    if (res.isEmpty) return null;
+    return _mapWallpaperRow(res.first.toColumnMap());
+  }
+
+  @override
+  Future<UserWallpaperItem> createUserWallpaper({
+    required String wallpaperId,
+    required String userId,
+    required String name,
+    required String mediaType,
+    required String mimeType,
+    required String filePath,
+    required int fileSizeBytes,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        INSERT INTO user_wallpapers (id, user_id, name, media_type, mime_type, file_path, file_size_bytes)
+        VALUES (@id, @userId, @name, @mediaType, @mimeType, @filePath, @size)
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {
+        'id': wallpaperId,
+        'userId': userId,
+        'name': name,
+        'mediaType': mediaType,
+        'mimeType': mimeType,
+        'filePath': filePath,
+        'size': fileSizeBytes,
+      },
+    );
+    await updateUserWallpaperSettings(
+      userId: userId,
+      activeWallpaperId: wallpaperId,
+      motionEnabled: mediaType == 'video' ? true : null,
+    );
+    return _mapWallpaperRow(res.first.toColumnMap());
+  }
+
+  @override
+  Future<UserWallpaperItem?> renameUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+    required String name,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        UPDATE user_wallpapers
+        SET name = @name
+        WHERE id = @id AND user_id = @userId
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {'id': wallpaperId, 'userId': userId, 'name': name},
+    );
+    if (res.isEmpty) return null;
+    return _mapWallpaperRow(res.first.toColumnMap());
+  }
+
+  @override
+  Future<UserWallpaperItem?> deleteUserWallpaper({
+    required String userId,
+    required String wallpaperId,
+  }) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        DELETE FROM user_wallpapers
+        WHERE id = @id AND user_id = @userId
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {'id': wallpaperId, 'userId': userId},
+    );
+    if (res.isEmpty) return null;
+    final deleted = _mapWallpaperRow(res.first.toColumnMap());
+    final current = await getUserWallpapers(userId);
+    if (current.settings.activeWallpaperId == wallpaperId) {
+      final fallbackId =
+          current.items.isNotEmpty ? current.items.first.id : 'none';
+      await updateUserWallpaperSettings(
+        userId: userId,
+        activeWallpaperId: fallbackId,
+      );
+    }
+    return deleted;
+  }
+
+  @override
+  Future<List<UserWallpaperItem>> clearUserWallpapers(String userId) async {
+    final res = await _pool.execute(
+      Sql.named('''
+        DELETE FROM user_wallpapers
+        WHERE user_id = @userId
+        RETURNING id, user_id, name, media_type, mime_type, file_path, file_size_bytes, created_at
+      '''),
+      parameters: {'userId': userId},
+    );
+    final removed = res.map((r) => _mapWallpaperRow(r.toColumnMap())).toList();
+    final current = await getUserWallpapers(userId);
+    if (removed.any((w) => w.id == current.settings.activeWallpaperId)) {
+      await updateUserWallpaperSettings(
+        userId: userId,
+        activeWallpaperId: 'none',
+      );
+    }
+    return removed;
+  }
+
+  @override
+  Future<UserWallpaperSettings> updateUserWallpaperSettings({
+    required String userId,
+    String? activeWallpaperId,
+    String? tone,
+    String? fitMode,
+    bool? motionEnabled,
+    double? dimOpacity,
+    double? blurSigma,
+    double? glassOpacity,
+  }) async {
+    final existingRes = await _pool.execute(
+      Sql.named('''
+        SELECT active_wallpaper_id, tone, fit_mode, motion_enabled, dim_opacity, blur_sigma, glass_opacity
+        FROM user_wallpaper_settings
+        WHERE user_id = @userId
+        LIMIT 1
+      '''),
+      parameters: {'userId': userId},
+    );
+    final prev = existingRes.isEmpty
+        ? const UserWallpaperSettings()
+        : _mapWallpaperSettingsRow(existingRes.first.toColumnMap());
+    final next = prev.copyWith(
+      activeWallpaperId: activeWallpaperId,
+      tone: tone,
+      fitMode: fitMode,
+      motionEnabled: motionEnabled,
+      dimOpacity: dimOpacity?.clamp(0.0, 0.75),
+      blurSigma: blurSigma?.clamp(0.0, 16.0),
+      glassOpacity: glassOpacity?.clamp(0.10, 0.85),
+    );
+    await _pool.execute(
+      Sql.named('''
+        INSERT INTO user_wallpaper_settings
+          (user_id, active_wallpaper_id, tone, fit_mode, motion_enabled, dim_opacity, blur_sigma, glass_opacity, updated_at)
+        VALUES
+          (@userId, @activeId, @tone, @fitMode, @motion, @dim, @blur, @glass, NOW())
+        ON CONFLICT (user_id) DO UPDATE SET
+          active_wallpaper_id = EXCLUDED.active_wallpaper_id,
+          tone = EXCLUDED.tone,
+          fit_mode = EXCLUDED.fit_mode,
+          motion_enabled = EXCLUDED.motion_enabled,
+          dim_opacity = EXCLUDED.dim_opacity,
+          blur_sigma = EXCLUDED.blur_sigma,
+          glass_opacity = EXCLUDED.glass_opacity,
+          updated_at = NOW()
+      '''),
+      parameters: {
+        'userId': userId,
+        'activeId': next.activeWallpaperId,
+        'tone': next.tone,
+        'fitMode': next.fitMode,
+        'motion': next.motionEnabled,
+        'dim': next.dimOpacity,
+        'blur': next.blurSigma,
+        'glass': next.glassOpacity,
+      },
+    );
+    return next;
+  }
+
+  TrackItem _mapExternalTrackRow(ResultRow row) {
+    final m = row.toColumnMap();
+    final id = m['id']?.toString() ?? '';
+    final sourceType = m['source_type']?.toString() ?? 'spotify';
+    return TrackItem(
+      id: id,
+      ownerUserId: '${sourceType}_catalog',
+      title: m['title']?.toString() ?? '',
+      artistId: m['artist_id']?.toString() ?? '',
+      artistName: m['artist_name']?.toString() ?? 'Artist',
+      albumId: m['album_id']?.toString() ?? '',
+      albumTitle: m['album_title']?.toString() ?? '',
+      durationMs: (m['duration_ms'] as num? ?? 180000).toInt(),
+      originalFilename: '$id.mp3',
+      mimeType: 'audio/mpeg',
+      visibility: 'public',
+      coverUrl: m['cover_url']?.toString() ?? '',
+      genreSlug: m['genre_slug']?.toString() ?? 'v-pop',
+      moodTags: const ['for_you'],
+      playCount: (m['popularity'] as num? ?? 0).toInt(),
+      isLiked: false,
+      isDownloaded: false,
+      lyrics: const [],
+      sourceType: sourceType,
+      externalStreamUrl: m['external_stream_url']?.toString() ?? '',
+      externalUrl: m['external_url']?.toString() ?? '',
+    );
+  }
+
+  @override
+  Future<void> upsertExternalTracks(List<TrackItem> tracks) async {
+    for (final t in tracks) {
+      if (t.id.trim().isEmpty) continue;
+      await _pool.execute(
+        Sql.named('''
+          INSERT INTO external_tracks_cache
+            (id, source_type, title, artist_id, artist_name, album_id, album_title,
+             duration_ms, cover_url, genre_slug, external_stream_url, external_url,
+             popularity, synced_at)
+          VALUES
+            (@id, @sourceType, @title, @artistId, @artistName, @albumId, @albumTitle,
+             @durationMs, @coverUrl, @genreSlug, @streamUrl, @externalUrl,
+             @popularity, NOW())
+          ON CONFLICT (id) DO UPDATE SET
+            title = EXCLUDED.title,
+            artist_name = EXCLUDED.artist_name,
+            album_title = EXCLUDED.album_title,
+            duration_ms = EXCLUDED.duration_ms,
+            cover_url = EXCLUDED.cover_url,
+            genre_slug = EXCLUDED.genre_slug,
+            external_stream_url = EXCLUDED.external_stream_url,
+            external_url = EXCLUDED.external_url,
+            popularity = EXCLUDED.popularity,
+            synced_at = NOW()
+        '''),
+        parameters: {
+          'id': t.id,
+          'sourceType': t.sourceType,
+          'title': t.title,
+          'artistId': t.artistId,
+          'artistName': t.artistName,
+          'albumId': t.albumId,
+          'albumTitle': t.albumTitle,
+          'durationMs': t.durationMs,
+          'coverUrl': t.coverUrl,
+          'genreSlug': t.genreSlug,
+          'streamUrl': t.externalStreamUrl,
+          'externalUrl': t.externalUrl,
+          'popularity': t.playCount,
+        },
+      );
+    }
+  }
+
+  @override
+  Future<List<TrackItem>> searchExternalTracks({
+    required String query,
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    final cleanQ = query.trim();
+    if (cleanQ.isEmpty && (genreSlug == null || genreSlug.trim().isEmpty)) {
+      return getExternalTracks(sourceType: sourceType, limit: limit);
+    }
+    final like = '%$cleanQ%';
+    final hasSource = sourceType != null && sourceType.trim().isNotEmpty;
+    final hasGenre = genreSlug != null &&
+        genreSlug.trim().isNotEmpty &&
+        genreSlug.trim().toLowerCase() != 'all';
+    final res = await _pool.execute(
+      Sql.named('''
+        SELECT id, source_type, title, artist_id, artist_name, album_id, album_title,
+               duration_ms, cover_url, genre_slug, external_stream_url, external_url, popularity
+        FROM external_tracks_cache
+        WHERE (@hasSource = FALSE OR source_type = @sourceType)
+          AND (@hasGenre = FALSE OR LOWER(genre_slug) = LOWER(@genreSlug))
+          AND (
+            @cleanQ = ''
+            OR ${_hasUnaccentExt ? "dream_unaccent(LOWER(title || ' ' || artist_name || ' ' || album_title || ' ' || genre_slug)) LIKE dream_unaccent(LOWER(@like))" : "title ILIKE @like OR artist_name ILIKE @like OR album_title ILIKE @like OR genre_slug ILIKE @like"}
+          )
+        ORDER BY popularity DESC, synced_at DESC
+        LIMIT @lim
+      '''),
+      parameters: {
+        'hasSource': hasSource,
+        'sourceType': sourceType?.trim() ?? '',
+        'hasGenre': hasGenre,
+        'genreSlug': genreSlug?.trim() ?? '',
+        'cleanQ': cleanQ,
+        'like': like,
+        'lim': limit.clamp(1, 50),
+      },
+    );
+    return res.map(_mapExternalTrackRow).toList();
+  }
+
+  @override
+  Future<List<TrackItem>> getExternalTracks({
+    String? sourceType,
+    String? genreSlug,
+    int limit = 20,
+  }) async {
+    final hasSource = sourceType != null && sourceType.trim().isNotEmpty;
+    final hasGenre = genreSlug != null &&
+        genreSlug.trim().isNotEmpty &&
+        genreSlug.trim().toLowerCase() != 'all';
+    final res = await _pool.execute(
+      Sql.named('''
+        SELECT id, source_type, title, artist_id, artist_name, album_id, album_title,
+               duration_ms, cover_url, genre_slug, external_stream_url, external_url, popularity
+        FROM external_tracks_cache
+        WHERE (@hasSource = FALSE OR source_type = @sourceType)
+          AND (@hasGenre = FALSE OR LOWER(genre_slug) = LOWER(@genreSlug))
+        ORDER BY synced_at DESC, popularity DESC
+        LIMIT @lim
+      '''),
+      parameters: {
+        'hasSource': hasSource,
+        'sourceType': sourceType?.trim() ?? '',
+        'hasGenre': hasGenre,
+        'genreSlug': genreSlug?.trim() ?? '',
+        'lim': limit.clamp(1, 50),
+      },
+    );
+    return res.map(_mapExternalTrackRow).toList();
   }
 }

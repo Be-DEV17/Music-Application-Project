@@ -29,14 +29,24 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: 3.14.0
+      - name: Apply PostgreSQL migrations
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          export PGPASSWORD=dream_secret_password
+          for f in db/migrations/*.sql; do
+            echo "Applying $f ..."
+            psql -h localhost -U dream -d dream_music -v ON_ERROR_STOP=1 -f "$f"
+          done
       - name: Install server dependencies
         working-directory: apps/server
         run: dart pub get
       - name: Analyze server code
         working-directory: apps/server
         run: dart analyze --fatal-infos
-      - name: Run server tests
+      - name: Run server & PostgreSQL integration tests
         working-directory: apps/server
+        env:
+          TEST_DATABASE_URL: postgres://dream:dream_secret_password@localhost:5432/dream_music?sslmode=disable
         run: dart test
 
   flutter-tests:

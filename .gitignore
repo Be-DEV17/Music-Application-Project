@@ -8,5 +8,9 @@ build/
 .idea/
 .vscode/
 .env
+*.crt
+dist/*.apk
 *.log
 coverage/
+apps/*.sql
+apps/server/storage/
